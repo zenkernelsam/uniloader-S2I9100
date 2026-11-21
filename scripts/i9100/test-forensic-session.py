@@ -4,6 +4,7 @@ import importlib.util
 import io
 from pathlib import Path
 import unittest
+from unittest.mock import Mock
 
 spec=importlib.util.spec_from_file_location('forensic',Path(__file__).with_name('forensic-session.py'))
 f=importlib.util.module_from_spec(spec);spec.loader.exec_module(f)
@@ -80,6 +81,16 @@ class Tests(unittest.TestCase):
     def test_no_write_or_reboot_verbs(self):
         for verb in ('reboot','reboot-download','write-memory 43e00000 4','read-memory 3fffffff 4','read-memory 7fffffff 2','read-memory 43e00000 8001','threads\nreboot'):
             with self.assertRaises(ValueError):f.validate_command(verb)
+
+    def test_dram_end_and_old_kernel_transport_guard(self):
+        self.assertEqual(f.validate_command('read-memory 7fdfffff 1'), (0x7FDFFFFF, 1))
+        transport = Mock()
+        session = f.Session(transport, TAG, lambda *a, **k: None, io.BytesIO())
+        for verb in ('read-memory 7fdfffff 2', 'read-memory 7fe00000 1',
+                     'read-memory 7ffe0300 80'):
+            with self.subTest(verb=verb), self.assertRaises(ValueError):
+                session.command(verb)
+        transport.write.assert_not_called()
 
     def test_explicit_download_reboot_is_narrow_and_exact(self):
         self.assertIsNone(f.validate_command('reboot-download', True))

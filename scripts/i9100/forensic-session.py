@@ -16,6 +16,9 @@ import time
 
 REPO = Path(__file__).resolve().parents[2]
 MAX_DATA = 32768
+# i9100_defconfig passes 0x3fe00000 bytes to XNU at 0x40000000.
+DRAM_START = 0x40000000
+DRAM_END = 0x7FE00000
 
 
 class ProtocolError(RuntimeError):
@@ -45,7 +48,7 @@ def validate_command(verb, allow_reboot_download=False, allow_panic_test=False, 
     match = re.fullmatch(r'read-memory ([0-9a-fA-F]{8}) ([0-9a-fA-F]{1,8})', verb)
     if match:
         addr, size = (int(x, 16) for x in match.groups())
-        if 0x40000000 <= addr < 0x80000000 and 0 < size <= MAX_DATA and addr + size <= 0x80000000:
+        if DRAM_START <= addr < DRAM_END and 0 < size <= min(MAX_DATA, DRAM_END - addr):
             return addr, size
     raise ValueError('Only status/log queries, threads/ports, or bounded DRAM reads are accepted')
 
