@@ -442,20 +442,24 @@ def capture_ui_observations(kernel, symbols, out):
             raise ValueError('Queue and semaphore belong to different waits')
     key='_i9100_va_lock_trace'
     if key in symbols.values:
-        data=kernel.read(symbols[key],(12+32*24)*4)
-        (out/'virtualaudio-lock-trace.bin').write_bytes(data)
-        count,version,capacity,stride,pid,task,idversion,samples,image,search_stage,image_count,_=struct.unpack_from('<12I',data)
+        header=kernel.read(symbols[key],48)
+        count,version,capacity,stride,pid,task,idversion,samples,image,search_stage,image_count,_=struct.unpack('<12I',header)
+        retained=out/'virtualaudio-lock-trace.bin'
+        retained.write_bytes(header)
         if count:
-            if (version,capacity,stride)!=(1,32,24) or not 0<count<=32 or not count<=samples<=512:
+            if {1:24,2:40}.get(version)!=stride or capacity!=32 or not 0<count<=32 or not count<=samples<=512:
                 raise ValueError('Unknown VirtualAudio lock trace layout')
+            data=kernel.read(symbols[key]+len(header),count*stride*4)
+            with retained.open('ab') as stream:
+                stream.write(data)
             rows=[]
             for n in range(count):
-                words=struct.unpack_from('<24I',data,(12+n*24)*4)
-                if words[0]!=n+1 or words[14]>8 or (rows and words[1]<=rows[-1]['sample']):
+                words=struct.unpack_from(f'<{stride}I',data,n*stride*4)
+                if words[0]!=n+1 or words[14]>stride-16 or (rows and words[1]<=rows[-1]['sample']):
                     raise ValueError('Invalid VirtualAudio lock transition row')
                 fields='sequence sample syscall thread pc lr sp pthread owner_low owner_high lock_generation unlock_generation release_a release_b frames'.split()
                 rows.append(dict(zip(fields,words),frame_lrs=list(words[16:16+words[14]])))
-            result['virtualaudio_lock_trace']=dict(pid=pid,task=task,idversion=idversion,image=image,samples=samples,rows=rows)
+            result['virtualaudio_lock_trace']=dict(version=version,pid=pid,task=task,idversion=idversion,image=image,samples=samples,rows=rows)
         elif search_stage:
             result['virtualaudio_lock_search']=dict(stage=search_stage,images=image_count,samples=samples)
     key='_i9100_audio_owner_diag'
