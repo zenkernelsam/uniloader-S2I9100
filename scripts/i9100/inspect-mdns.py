@@ -200,6 +200,45 @@ def decode_ui_execution(diag,data):
     return dict(diagnostic=probe,sequence=seq,rows=sorted(rows,key=lambda x:x['sequence']),scope='original Setup UIKit execution, no UI rewrite')
 
 
+def correlate_media_rpc_wait(observations):
+    """Match a timed-out request to the last recorded receive on the waiting thread."""
+    wait = observations.get('media_dispatch_wait', {})
+    semaphore = observations.get('media_semaphore', {})
+    events = semaphore.get('rows', [])
+    if not wait or not events or events[0]['stage'] != 1:
+        return None
+    identity = (wait['pid'], wait['task'], wait['thread'], wait['semaphore'])
+    started = events[0]
+    if (started['owner_pid'], started['current_task'], started['thread'], started['semaphore']) != identity:
+        return None
+
+    rows = observations.get('fig_rpc', {}).get('rows', [])
+    inbound = [row for row in rows if row['role'] == 1 and row['stage'] in (3, 4) and
+               (row['pid'], row['task'], row['thread']) == identity[:3]]
+    if len(inbound) < 2:
+        return None
+    received, delivered = inbound[-2:]
+    if (received['stage'], delivered['stage'], received['id'], delivered['id'],
+        delivered['result']) != (3, 4, 2020, 2020, 0):
+        return None
+    senders = [row for row in rows if row['sequence'] < received['sequence'] and
+               row['stage'] == 2 and row['id'] == 2020 and row['role'] == 2 and
+               row['pid'] == delivered['sender_pid'] and row['raw_hex'] == received['raw_hex']]
+    if len(senders) != 1:
+        return None
+    request = senders[0]
+    if (request['completion_seen'], request['completion_result'], request['receive_seen'],
+        request['receive_result'], request['request_token']) != (1, 0, 1, 0x10004003, request['sequence']):
+        return None
+    return dict(request_sequence=request['sequence'], server_receive_sequence=received['sequence'],
+                server_delivery_sequence=delivered['sequence'], client_pid=request['pid'],
+                client_thread=request['thread'], server_pid=wait['pid'], server_task=wait['task'],
+                server_thread=wait['thread'], server_tid_low=started['tid_low'],
+                server_tid_high=started['tid_high'], semaphore=wait['semaphore'],
+                receive_result=request['receive_result'], semaphore_stages=[row['stage'] for row in events],
+                semaphore_lost=semaphore['lost'])
+
+
 def capture_ui_observations(kernel, symbols, out):
     """Retained exit/abort evidence and display counters from this exact BUILD."""
     result = {}
@@ -1185,6 +1224,9 @@ def capture_ui_observations(kernel, symbols, out):
         for key in ('audio_waits','audio_owners'):
             for row in result.get(key,{}).get('rows',[]):
                 if (row['pid'],row['task'])!=identity:raise ValueError(key+' includes another target')
+    media_rpc_wait = correlate_media_rpc_wait(result)
+    if media_rpc_wait:
+        result['fig_media_wait'] = media_rpc_wait
     (out/'ui-observations.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf-8')
     preview=dict(result)
     if 'ui_execution' in result:preview['ui_execution']=dict(result['ui_execution'],rows=result['ui_execution']['rows'][-5:])
