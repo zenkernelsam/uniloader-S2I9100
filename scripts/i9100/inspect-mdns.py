@@ -444,7 +444,7 @@ def capture_ui_observations(kernel, symbols, out):
     if key in symbols.values:
         data=kernel.read(symbols[key],(12+32*24)*4)
         (out/'virtualaudio-lock-trace.bin').write_bytes(data)
-        count,version,capacity,stride,pid,task,idversion,samples,image,*_=struct.unpack_from('<12I',data)
+        count,version,capacity,stride,pid,task,idversion,samples,image,search_stage,image_count,_=struct.unpack_from('<12I',data)
         if count:
             if (version,capacity,stride)!=(1,32,24) or not 0<count<=32 or not count<=samples<=512:
                 raise ValueError('Unknown VirtualAudio lock trace layout')
@@ -456,6 +456,8 @@ def capture_ui_observations(kernel, symbols, out):
                 fields='sequence sample syscall thread pc lr sp pthread owner_low owner_high lock_generation unlock_generation release_a release_b frames'.split()
                 rows.append(dict(zip(fields,words),frame_lrs=list(words[16:16+words[14]])))
             result['virtualaudio_lock_trace']=dict(pid=pid,task=task,idversion=idversion,image=image,samples=samples,rows=rows)
+        elif search_stage:
+            result['virtualaudio_lock_search']=dict(stage=search_stage,images=image_count,samples=samples)
     key='_i9100_audio_owner_diag'
     if key in symbols.values:
         header=kernel.read(symbols[key],16)
