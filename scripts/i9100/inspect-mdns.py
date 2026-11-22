@@ -80,6 +80,7 @@ ABORT_SYMBOLS.add('_i9100_media_threads')
 ABORT_SYMBOLS.add('_i9100_media_identity')
 ABORT_SYMBOLS.add('_i9100_audio_owner_diag')
 ABORT_SYMBOLS.add('_i9100_audio_owner_stack')
+ABORT_SYMBOLS.add('_i9100_va_lock_trace')
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_diag','_i9100_fig_rpc_capacity'})
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_wait','_i9100_media_semaphore_diag'})
 ABORT_SYMBOLS.add('_i9100_early_process_diag')
@@ -439,6 +440,22 @@ def capture_ui_observations(kernel, symbols, out):
         q=result['media_dispatch_wait'];s=result['media_semaphore']
         if (q['pid'],q['task'],q['semaphore'],q['semaphore_name']) != (s['pid'],s['task'],s['semaphore'],s['port']):
             raise ValueError('Queue and semaphore belong to different waits')
+    key='_i9100_va_lock_trace'
+    if key in symbols.values:
+        data=kernel.read(symbols[key],(12+32*24)*4)
+        (out/'virtualaudio-lock-trace.bin').write_bytes(data)
+        count,version,capacity,stride,pid,task,idversion,samples,image,*_=struct.unpack_from('<12I',data)
+        if count:
+            if (version,capacity,stride)!=(1,32,24) or not 0<count<=32 or not count<=samples<=512:
+                raise ValueError('Unknown VirtualAudio lock trace layout')
+            rows=[]
+            for n in range(count):
+                words=struct.unpack_from('<24I',data,(12+n*24)*4)
+                if words[0]!=n+1 or words[14]>8 or (rows and words[1]<=rows[-1]['sample']):
+                    raise ValueError('Invalid VirtualAudio lock transition row')
+                fields='sequence sample syscall thread pc lr sp pthread owner_low owner_high lock_generation unlock_generation release_a release_b frames'.split()
+                rows.append(dict(zip(fields,words),frame_lrs=list(words[16:16+words[14]])))
+            result['virtualaudio_lock_trace']=dict(pid=pid,task=task,idversion=idversion,image=image,samples=samples,rows=rows)
     key='_i9100_audio_owner_diag'
     if key in symbols.values:
         header=kernel.read(symbols[key],16)
