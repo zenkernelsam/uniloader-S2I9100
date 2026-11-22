@@ -57,10 +57,10 @@ def validate(task):
     if not isinstance(task,dict) or set(task)-{'id','action','xy','ms','frame','process','thread_limit'}:raise ValueError('Unknown task fields')
     if not re.fullmatch(r'[0-9]{4}',str(task.get('id',''))):raise ValueError('Four-digit task id required')
     action=task.get('action')
-    if action not in ('status','charge','charge-usb','density','diagnostics','frame','tap','swipe','home','power','setup','app','stacks','close','reboot-download','poweroff-charge'):raise ValueError('Unknown task action')
+    if action not in ('status','charge','charge-usb','density','diagnostics','frame','tap','swipe','home','power','wake-swipe','setup','app','stacks','close','reboot-download','poweroff-charge'):raise ValueError('Unknown task action')
     if 'frame' in task and type(task['frame']) is not bool:raise ValueError('frame must be boolean')
-    if action in ('tap','swipe','home','power'):
-        xy=task.get('xy',[]);size=2 if action=='tap' else 4 if action=='swipe' else 0
+    if action in ('tap','swipe','home','power','wake-swipe'):
+        xy=task.get('xy',[]);size=2 if action=='tap' else 4 if action in ('swipe','wake-swipe') else 0
         if not isinstance(xy,list) or len(xy)!=size or any(type(x) is not int or not 0<=x<(480 if n%2==0 else 800) for n,x in enumerate(xy)):raise ValueError('Physical 480x800 coordinates required')
         ms=task.get('ms',200 if action=='home' else 300 if action=='tap' else 800)
         if type(ms) is not int or not 80<=ms<=1500:raise ValueError('Input duration outside bounded range')
@@ -104,6 +104,36 @@ def input_task(session,kernel,symbols,task):
         b.o.require(time.monotonic()<deadline,'Input completion uncertain; no resend');time.sleep(.1)
     if home:time.sleep(.5)
     return dict(command=verb,sequence=state[2],enqueued=state[8],queue_completed=True,ui_acceptance_verified=False)
+
+def wake_status(kernel, symbols):
+    display = struct.unpack('<8I', kernel.read(symbols['_i9100_display_power_diag'], 32))
+    hid = struct.unpack('<32I', kernel.read(symbols['_i9100_hid_execution_diag'], 128))
+    b.o.require(display[0] == 1 and hid[0] == 2, 'Unknown wake diagnostic layout')
+    return dict(display_sequence=display[1], display_result=display[3],
+                win0map=display[5], blanked=display[6], hid_callback=hid[16],
+                digitizer=hid[17], gs=hid[18])
+
+
+def wake_swipe(session, kernel, symbols, task, record):
+    # Capture only the wake path before swiping. Full power telemetry and
+    # framebuffer reads can outlast the lock screen's inactivity window.
+    before = wake_status(kernel, symbols)
+    record('WAKE_BASELINE', **before)
+    b.o.require(before['blanked'] == 1, 'Wake-swipe requires a blank display')
+    power = input_task(session, kernel, symbols, dict(action='power', ms=200))
+    awake = wake_status(kernel, symbols)
+    record('WAKE_POWER', input=power, **awake)
+    b.o.require(awake['blanked'] == 0 and awake['display_result'] == 0 and
+                awake['display_sequence'] > before['display_sequence'] and
+                awake['gs'] > before['gs'], 'Display wake was not observed')
+    swipe = input_task(session, kernel, symbols, dict(action='swipe', xy=task['xy'],
+                                                     ms=task.get('ms', 800)))
+    after = wake_status(kernel, symbols)
+    record('WAKE_SWIPE', input=swipe, **after)
+    b.o.require(after['blanked'] == 0 and after['gs'] > awake['gs'],
+                'GraphicsServices did not handle the swipe while awake')
+    return dict(before=before, power=power, awake=awake, swipe=swipe, after=after)
+
 
 def serve(a):
     b.o.require(not a.poweroff_on_ready or a.allow_poweroff_charge,'Automatic charging shutdown requires its explicit allow flag')
@@ -173,6 +203,7 @@ def serve(a):
                     else:
                         kernel=b.m.Kernel(session,symbols)
                         if action in ('tap','swipe','home','power'):result['input']=input_task(session,kernel,symbols,task)
+                        elif action=='wake-swipe':result['wake_swipe']=wake_swipe(session,kernel,symbols,task,record)
                         elif action=='charge':result['charge']=b.module('owner_charge','inspect-charge-health.py').capture(kernel,symbols,target)
                         elif action=='charge-usb':
                             package=a.kernel.resolve().parent if (a.kernel.resolve().parent/'manifest.json').is_file() else None
@@ -186,7 +217,7 @@ def serve(a):
                         elif action=='app':result['app']=b.module('owner_app','inspect-ui-app.py').capture(session,kernel,symbols,task.get('process','Setup'),layout,target,flags_only=True,geometry=True)
                         elif action=='stacks':result['stack']=b.stack.capture_process(session,kernel,task.get('process','Setup'),target,b.m,True,task.get('thread_limit',1),True)
                         result['status']=status(session,kernel,symbols)
-                        if action=='frame' or task.get('frame',action in ('tap','swipe','home','power')):
+                        if action=='frame' or task.get('frame',action in ('tap','swipe','home','power','wake-swipe')):
                             image=target/'frame';image.mkdir();result['frame']=b.frame.capture_frame(kernel,symbols,image,device,32768,record)
                     (target/'result.json').write_text(json.dumps(result,indent=2)+'\n')
                     record('TASK_DONE',id=task['id'],action=action,frame='frame' in result,power=result.get('status',{}).get('power'))
