@@ -18,8 +18,11 @@ class Symbols:
 class Memory:
     def __init__(self,semaphore,queue):self.semaphore=semaphore;self.queue=queue
     def read(self,address,size):
-        data=self.semaphore if address==0x1000 else self.queue
-        assert address in (0x1000,0x4000) and size==len(data);return data
+        if address==0x1000:
+            assert size==len(self.semaphore);return self.semaphore
+        offset=address-0x4000
+        assert 0<=offset<=len(self.queue)-size
+        return self.queue[offset:offset+size]
 def decode(name,semaphore,queue):
     target=out/name;target.mkdir()
     with contextlib.redirect_stdout(io.StringIO()):return m.capture_ui_observations(Memory(semaphore,queue),Symbols(),target)
@@ -31,6 +34,18 @@ assert sem['rows'][2]['current_task']!=sem['task'] and sem['rows'][2]['owner_pid
 assert q['semaphore_name']==0xa203
 assert q['semaphore']==sem['semaphore'] and q['matched_frames']==1 and q['pc']==0x393bcf04
 assert b'AudioControl' in bytes.fromhex(q['raw_hex'])
+if q['version']==2:
+    assert q['tail_item']['address']==0x26000 and q['tail_item']['block']==0x28000
+    assert q['tail_item']['invoke']==0x3179e805
+    original=bytearray(queue[:320]);struct.pack_into('<I',original,4,1)
+    assert 'tail_item' not in decode('legacy-wait',raw,bytes(original))['media_dispatch_wait']
+    for index in (80,82,88):
+        wrong=bytearray(queue);struct.pack_into('<I',wrong,index*4,1)
+        try:decode(f'bad-item-{index}',raw,wrong);raise AssertionError('Unrelated queue item accepted')
+        except ValueError:pass
+    changed=bytearray(queue);struct.pack_into('<I',changed,81*4,0xffffffff);struct.pack_into('<I',changed,83*4,0xffffffff)
+    unavailable=decode('changed-tail',raw,changed)['media_dispatch_wait']['tail_item']
+    assert 'raw_hex' not in unavailable and 'block_hex' not in unavailable
 for name,word,value in [('count',0,129),('version',1,2),('capacity',2,129),('stride',3,17),('finish',8,7),
                         ('row-sequence',12,2),('row-stage',13,7),('row-object',12+7,0),('known',12+10,2)]:
     data=bytearray(raw);struct.pack_into('<I',data,word*4,value)

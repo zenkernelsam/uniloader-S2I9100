@@ -391,15 +391,35 @@ def capture_ui_observations(kernel, symbols, out):
         data=kernel.read(symbols[key],320);(out/filename).write_bytes(data)
         w=struct.unpack_from('<16I',data)
         if w[0]:
-            if (w[0]!=1 or w[1]!=1 or w[9] not in (0,256) or
+            is_wait=name=='media_dispatch_wait'
+            if (w[0]!=1 or (w[1]!=1 and not (is_wait and w[1]==2)) or w[9] not in (0,256) or
                 (w[9]==256 and (w[6] or w[8])) or (w[8]==0 and w[9]!=256)):
                 raise ValueError('Unknown media dispatch schema')
             result[name]=dict(version=w[1],pid=w[2],task=w[3],slide=w[4],slot=w[5],slot_error=w[6],
                 queue=w[7],queue_error=w[8],bytes=w[9],raw_hex=data[64:64+w[9]].hex(),
                 retention='first media task; '+('exact CMSessionCreate semaphore trap before wait' if name.endswith('_wait') else 'first kill'))
-            if name.endswith('_wait'):
+            if is_wait:
                 if not w[10] or not w[11] or not 1<=w[13]<=6:raise ValueError('Unknown matched CMSession wait')
                 result[name].update(semaphore_name=w[10],semaphore=w[11],thread=w[12],matched_frames=w[13],pc=w[14],lr=w[15])
+            if w[1]==2:
+                extra=kernel.read(symbols[key]+len(data),72)
+                with (out/filename).open('ab') as retained:
+                    retained.write(extra)
+                tail,tail_error,block,block_error=struct.unpack_from('<4I',extra)
+                sampled=dict(address=tail,error=tail_error,block=block,block_error=block_error)
+                if tail_error==0:
+                    if (w[9]!=256 or data[120:133]!=b'AudioControl\0' or
+                        tail!=struct.unpack_from('<I',data,104)[0] or not 4096<=tail<=0x3fffffe0 or tail&3):
+                        raise ValueError('Tail disagrees with the sampled AudioControl queue')
+                    sampled['raw_hex']=extra[16:48].hex()
+                if block_error==0:
+                    kind,_,_,_,wrapper,context=struct.unpack_from('<6I',extra,16)
+                    if (tail_error or kind!=3 or wrapper!=0x391e7115+w[4] or
+                        block!=context or not 4096<=block<=0x3fffffe8 or block&3):
+                        raise ValueError('Block disagrees with the sampled AudioControl item')
+                    sampled['block_hex']=extra[48:].hex()
+                    sampled['invoke']=struct.unpack_from('<I',extra,60)[0]
+                result[name]['tail_item']=sampled
     key='_i9100_media_semaphore_diag'
     if key in symbols.values:
         data=kernel.read(symbols[key],(12+128*16)*4);(out/'media-semaphore.bin').write_bytes(data)
