@@ -62,6 +62,7 @@
     "iokit/i9100_emmc_boot_contract.o",
     "iokit/i9100_emmc_clock.o",
     "iokit/i9100_emmc_idmac.o",
+    "iokit/i9100_modem_cp.o",
     "iokit/i9100_dma_native.cpo",
     "iokit/i9100_peripheral_native.cpo",
     "iokit/i9100_emmc_boot.cpo",
@@ -96,9 +97,10 @@
     "iokit/IOS6I9100EMMCRaw.cpo",
     "iokit/IOS6I9100EMMCBlockDriver.cpo",
     "iokit/i9100_emmc_alias.cpo",
-    "iokit/i9100_emmc_publication.cpo"
+    "iokit/i9100_emmc_publication.cpo",
+    "iokit/i9100_modem_cp_native.cpo"
   ],
-  "patch_sha256": "b5cad1b5705e3b4cb33c51dcc7340d78889df9872c181873260e1bd6d0ed64cf",
+  "patch_sha256": "a5426ab8c5f67c459249373655ea4f982434965abc5bdb0e3aba764c239ddf17",
   "applied": false,
   "hardware_enabled": false,
   "prerequisite": "Apply both XNU files.arm patches and regenerate iokit rules/full filelist first",
