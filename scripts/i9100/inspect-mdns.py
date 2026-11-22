@@ -101,6 +101,7 @@ LS_SYMBOLS = {'_i9100_ls_publish_wire_diag','_i9100_ls_bootstrap_diag',
               '_i9100_process_exit','_i9100_backboard_exit','_i9100_ls_ui_diag','_i9100_ls_delivery_diag',
               '_i9100_ls_reply_alloc_diag','_i9100_ls_delivery_stride'}
 LS_SYMBOLS.add('_i9100_ls_file_diag')
+LS_SYMBOLS.add('_i9100_icon_assets_diag')
 LS_SYMBOLS.add('_i9100_ls_wire_diag')
 LS_SYMBOLS.update({'_i9100_mach_failure_diag', '_i9100_mig_error_diag', '_i9100_vm_error_diag'})
 LS_SYMBOLS.update({'_i9100_ls_query_diag','_i9100_ls_query_alloc_diag','_i9100_ls_query_alloc_failure_diag'})
@@ -769,6 +770,18 @@ def capture_ui_observations(kernel, symbols, out):
                 raise ValueError('Unknown LS allocation observer layout')
             rows.append(r)
         result[label]=dict(sequence=count if ring else None,count=len(rows),rows=sorted(rows,key=lambda x:x['sequence']))
+    key='_i9100_icon_assets_diag'
+    if key in symbols.values:
+        data=kernel.read(symbols[key],96)
+        (out/'icon-assets.bin').write_bytes(data)
+        rows=[]
+        for role in range(2):
+            words=struct.unpack_from('<12I',data,role*48)
+            if words[0]>3:raise ValueError('Unknown icon resource scale state')
+            rows.append(dict(role=('lsd','SpringBoard')[role],state=words[0],pid=words[1],task=words[2],
+                slide=words[3],write_protection_error=words[4],copy_error=words[5],
+                execute_protection_error=words[6],rollback_failed=words[7]))
+        result['icon_assets']=rows
     key='_i9100_ls_file_diag'
     if key in symbols.values:
         data=kernel.read(symbols[key],(1+64*112)*4);(out/'ls-files.bin').write_bytes(data)
