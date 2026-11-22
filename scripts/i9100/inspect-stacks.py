@@ -3,7 +3,7 @@
 
 ARM member offsets are from the matching trap.o DWARF: thread.machine=0x228,
 thread.task=0x3a0, thread.thread_id=0x4c8, thread.kernel_stack=0x44,
-machine.uss=4, task.map=0x18, vm_map.pmap=0x2c.
+machine.uss=4, machine.cthread_self=0x170, task.map=0x18, vm_map.pmap=0x2c.
 """
 import argparse
 from datetime import datetime, timezone
@@ -20,7 +20,31 @@ def module(name, path):
     return result
 
 
-def capture_process(session,kernel,name,out,m,dyld_info=False,thread_limit=None,kernel_context=False):
+def audiocontrol_snapshot(user, slide, mapping_error):
+    # Original 10B329 CMSessionCreate loads this queue slot. The matching
+    # libdispatch writes the head at +0x2c and tail at +0x28.
+    if slide & 4095 or not 0 <= slide <= 0x40000000 - 0x39494dd4:
+        raise mapping_error('Unexpected AudioControl cache slide')
+    queue, = struct.unpack('<I', user.read(0x39494dd0 + slide, 4))
+    if queue & 3 or not 4096 <= queue <= 0x3fffffb8:
+        raise mapping_error('AudioControl queue pointer out of bounds')
+    header = user.read(queue, 72)
+    if header[56:69] != b'AudioControl\0':
+        raise mapping_error('AudioControl queue label does not match')
+    return queue, header
+
+
+def dispatch_queue_slot(kernel, user, thread, mapping_error):
+    # Both original dispatch_get_current_queue resolver targets read the
+    # current queue from +0x50 of TPIDRURO with its low two bits cleared.
+    tls, = struct.unpack('<Q', kernel.read(thread + 0x398, 8))
+    tls &= ~3
+    if not 4096 <= tls <= 0x3fffffac:
+        raise mapping_error('Saved thread TLS pointer out of bounds')
+    return struct.unpack('<I', user.read(tls + 0x50, 4))[0]
+
+
+def capture_process(session,kernel,name,out,m,dyld_info=False,thread_limit=None,kernel_context=False,audiocontrol=False):
     _,data=session.command('threads '+name)
     (out/(name+'-threads.txt')).write_bytes(data)
     text=data.decode()
@@ -82,6 +106,13 @@ def capture_process(session,kernel,name,out,m,dyld_info=False,thread_limit=None,
                         proc['dyld_info']['main_image']=dict(address=hex(image),path_address=hex(path),mtime=mtime)
         except (m.MappingError,struct.error) as exc:
             proc['dyld_info_error']=str(exc)
+    queue_snapshot = None
+    if audiocontrol:
+        saved_slide = proc.get('dyld_info', {}).get('cache_slide')
+        if saved_slide is None:
+            raise m.MappingError('No valid shared-cache slide for AudioControl')
+        slide = int(saved_slide, 16)
+        queue_snapshot = audiocontrol_snapshot(user, slide, m.MappingError)
     for thread in proc['threads']:
         try:
             if kernel.u32(thread['thread']+0x3a0)!=task:
@@ -115,6 +146,14 @@ def capture_process(session,kernel,name,out,m,dyld_info=False,thread_limit=None,
                             evidence['stack_words']=[hex(v) for v in struct.unpack('<64I',raw)]
             uss=kernel.u32(thread['thread']+0x22c)
             regs=struct.unpack('<17I',kernel.read(uss,68))
+            if queue_snapshot:
+                try:
+                    queue_slot = dispatch_queue_slot(kernel,user,thread['thread'],m.MappingError)
+                    if regs != struct.unpack('<17I',kernel.read(uss,68)):
+                        raise m.MappingError('Saved registers advanced during the queue read')
+                    thread['dispatch_queue_slot'] = hex(queue_slot)
+                except m.MappingError as exc:
+                    thread['dispatch_queue_error'] = str(exc)
             thread.update(uss=hex(uss),registers={**{f'r{i}':hex(regs[i]) for i in range(13)},
                              'sp':hex(regs[13]),'lr':hex(regs[14]),'pc':hex(regs[15]),'cpsr':hex(regs[16])})
             sp=regs[13];fp=regs[7];frames=[];seen=set()
@@ -139,6 +178,16 @@ def capture_process(session,kernel,name,out,m,dyld_info=False,thread_limit=None,
                   'frames='+','.join(x['lr'] for x in frames),flush=True)
         except (m.MappingError,struct.error) as exc:
             thread['error']=str(exc);print(name,hex(thread['thread']),'unavailable',str(exc),flush=True)
+    if queue_snapshot:
+        queue, header = queue_snapshot
+        ending = audiocontrol_snapshot(user, slide, m.MappingError)
+        tail, head = struct.unpack_from('<2I',header,0x28)
+        proc['audiocontrol'] = dict(queue=hex(queue), head=hex(head), tail=hex(tail),
+            header_hex=header.hex(), ending_queue=hex(ending[0]), ending_header_hex=ending[1].hex(),
+            queue_stable_at_endpoints=(queue_snapshot==ending),
+            threads=[thread['tid_low']+(thread['tid_high']<<32) for thread in proc['threads']
+                     if thread.get('thread_identity_stable') and thread.get('dispatch_queue_slot')==hex(queue)],
+            scope='Sequential saved TLS and register reads; no scheduler state is modified')
     return proc
 
 
@@ -153,10 +202,13 @@ def main():
     p.add_argument('--dyld-info',action='store_true',
                    help='Retain the live ARM dyld header and current shared-cache slide')
     p.add_argument('--kernel-context',action='store_true',help='Retain saved kernel registers and bounded own kernel frame links')
+    p.add_argument('--audiocontrol',action='store_true',help='Retain the original iOS6 mediaserverd AudioControl queue and saved per-thread queue slots')
     p.add_argument('--thread-limit',type=int,choices=range(1,65),
                    help='Read only the first N raw snapshot threads; retain the observed total')
     p.add_argument('--budget-seconds',type=int,choices=(120,180,300,600),default=300)
     a=p.parse_args();symbols=m.Symbols(a.kernel)
+    if a.audiocontrol and a.process!=['mediaserverd']:
+        p.error('--audiocontrol requires --process mediaserverd')
     for name in a.process:f.validate_command('threads '+name)
     out=a.output.resolve()
     if not out.is_relative_to(f.REPO/'out') or out.exists():p.error('Fresh directory in repository out required')
@@ -180,7 +232,8 @@ def main():
                     def save():
                         (out/'stacks.json').write_text(json.dumps(dict(tag=symbols.tag,processes=results),indent=2)+'\n')
                     for name in a.process:
-                        proc=capture_process(session,kernel,name,out,m,a.dyld_info,a.thread_limit,a.kernel_context)
+                        proc=capture_process(session,kernel,name,out,m,a.dyld_info or a.audiocontrol,
+                                             a.thread_limit,a.kernel_context,a.audiocontrol)
                         results.append(proc);save()
                         _,after=session.command('threads '+name)
                         (out/(name+'-threads-after.txt')).write_bytes(after)
