@@ -39,6 +39,7 @@ static unsigned i9100_lpm_boot_in_service,i9100_lpm_boot_active,i9100_lpm_boot_o
 static unsigned i9100_lpm_download_attempts,i9100_lpm_download_denied,i9100_lpm_download_confirmed;
 static unsigned i9100_lpm_boot_fault,i9100_lpm_fault_phase,i9100_lpm_boot_phase;
 static unsigned boot_ready=1,pmu_writes,waiting;
+static unsigned proof_calls,stop_proof;
 static uint32_t pmu[1024];static jmp_buf escaped;
 static int pmic_read(void*c,unsigned reg,uint8_t*v){
  struct Model*m=c;assert(c==&model&&reg==0x51);m->register_reads++;*v=m->registers[reg];return 1;
@@ -52,6 +53,7 @@ static int sub_enable(void*c,unsigned value){
  m->stop_requests++;if(m->stuck_sub)return 0;m->sub_on=0;return 1;
 }
 void usbcdc4210_charge_set_boot_ready(unsigned value){assert(value==0);boot_ready=value;}
+void usbcdc4210_charge_stop_proof(unsigned value){assert(i9100_lpm_boot_in_service);proof_calls++;stop_proof=value;}
 static void lpm_write(unsigned base,unsigned offset,uint32_t value){
  assert(base==0x10020000U&&(offset==0x808||offset==0x80c||offset==0x400));
  if(i9100_lpm_boot_owned){
@@ -75,7 +77,7 @@ static void seed(unsigned sub,unsigned main){
  i9100_lpm_download_attempts=i9100_lpm_download_denied=i9100_lpm_download_confirmed=0;
  i9100_lpm_boot_fault=i9100_lpm_fault_phase=0;i9100_lpm_boot_phase=4;
  i9100_lpm_boot_owned=i9100_lpm_boot_active=boot_ready=1;
- i9100_lpm_boot_in_service=pmu_writes=waiting=0;memset(pmu,0,sizeof(pmu));
+ i9100_lpm_boot_in_service=pmu_writes=waiting=proof_calls=stop_proof=0;memset(pmu,0,sizeof(pmu));
 }
 static void keys(unsigned keys,unsigned home,unsigned*held){
  unsigned download_held=*held;
@@ -88,6 +90,7 @@ int main(void){
   seed(sub,main);unsigned result=setjmp(escaped);
   if(!result){int reset=lpm_download();assert(!reset&& (sub||main));}
   assert(i9100_lpm_download_attempts==1&&model.stop_requests==1);
+  assert(proof_calls==1&&stop_proof==!(sub||main));
   assert(i9100_lpm_battery.charge_start==12345&&i9100_lpm_battery.charge_elapsed_base==400000000000ULL);
   assert((model.registers[0x51]&~0xc0U)==5U);
   if(sub||main){

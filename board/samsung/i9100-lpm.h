@@ -463,14 +463,17 @@ void i9100_standalone_charge_gate(void)
  unsigned winmap=0x180+window*4,saved_map=lpm_read(0x11c00000U,winmap);
  uint64_t next_draw=0,remote_deadline=0;unsigned remote_action=0;
  struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;unsigned denied_press=0,download_held=0;
+ unsigned detach_pending=0;
  for(;;){
   /* Main loop, USB delay and draw progress share one supervised sample
    * schedule. Only the service owns power_poll and startup admission. */
   i9100_boot_charge_service();uint64_t now=lpm_ticks();
+  if(i9100_lpm_battery.valid)detach_pending=!i9100_lpm_battery.connected;
+  if(detach_pending && !i9100_lpm_battery.valid){lpm_sleep_tick();continue;}
 #if defined(CONFIG_EXYNOS_CDCACM4210)
    extern unsigned usbcdc4210_charge_take_recovery(void);
    extern unsigned usbcdc4210_charge_report_requested(void);
-   unsigned usb_fault=usbcdc4210_charge_take_recovery();
+   unsigned usb_fault=detach_pending?0:usbcdc4210_charge_take_recovery();
    if(usb_fault){
     /* USB never resets directly. Lease one existing, checked-stop route;
      * a failed stop remains supervised and does not retry this recovery. */
@@ -559,6 +562,25 @@ void i9100_standalone_charge_gate(void)
 #endif
    }
 #endif
+  if(i9100_lpm_battery.valid && !i9100_lpm_battery.connected){
+   /* Act on a sampled detach before examining key or serial boot requests.
+    * A failed disable leaves supervision active for the next fresh sample. */
+   detach_pending=1;
+   if(i9100_power_stop(&i9100_lpm_battery)){
+    if(!blanked){
+     lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
+     LPM_BARRIER();
+     lpm_write(0x11c00000U,0x1a4,3);
+    }
+    LPM_BARRIER();
+    lpm_write(0x10020000U,0x330c,lpm_read(0x10020000U,0x330c)&~256U);
+    LPM_BARRIER();
+    for(;;)LPM_WAIT();
+   }
+   i9100_lpm_battery.valid=0;
+   lpm_sleep_tick();
+   continue;
+  }
   /* Battery IO/report/USB may have taken time. The two-second Power hold
    * starts at the observed key state, never at the loop's stale timestamp. */
   unsigned keys=lpm_read(0x11000000U,0xc44),home=lpm_read(0x11000000U,0xc64);
@@ -620,10 +642,6 @@ void i9100_standalone_charge_gate(void)
     show_until=lpm_ticks()+720000000U;
    }
    next_draw=lpm_ticks()+24000000U; /* Actual completion time; at most 1Hz. */
-  }
-  if(i9100_lpm_battery.valid && !i9100_lpm_battery.connected){
-   i9100_power_stop(&i9100_lpm_battery);
-   lpm_write(0x10020000U,0x330c,lpm_read(0x10020000U,0x330c)&~256U);
   }
 #if defined(CONFIG_EXYNOS_CDCACM4210)
   usbcdc_poll();

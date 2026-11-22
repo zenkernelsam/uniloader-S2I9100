@@ -57,6 +57,7 @@ static void lpm_charge_render_progress(void);
 #define I9100_STANDALONE_CHARGE_BUILD 1
 #define CONFIG_EXYNOS_CDCACM4210 1
 #define LPM_BARRIER() do{}while(0)
+#define LPM_WAIT() do{assert(scenario==28 && power_cut_requested);longjmp(escaped,3);}while(0)
 static struct i9100_power_state i9100_lpm_battery;
 static struct i9100_power_hw i9100_lpm_hw;
 static struct i9100_charge_start i9100_lpm_boot_gate;
@@ -80,6 +81,7 @@ struct I9100BootSource i9100_boot_source;
 static unsigned scenario,draws,late_draws,blanked,last_unblank,remote_issued,stops,reports,usb_calls;
 static uint64_t ticks,last_draw_ticks,reset_ticks,action_taken_ticks;static uint32_t fb[480*800];static jmp_buf escaped;
 static unsigned pmu2,pmu3,wait_ticks,panel_mode=0x9c,panel_scan=0x1003,panel_commands;
+static unsigned power_cut_requested;
 static unsigned i9100_lpm_timer_rearms,i9100_lpm_timer_faults;
 static unsigned i9100_lpm_timer_probe=1,i9100_lpm_timer_waits,i9100_lpm_timer_acks=1;
 static const unsigned i9100_lpm_wfi_enabled=0;
@@ -124,7 +126,7 @@ static uint32_t lpm_read(unsigned base,unsigned off){
 }
 static void lpm_write(unsigned base,unsigned off,uint32_t value){
  if(base==0x11c00000){
-  if(off==0x1a4){assert(value==3 && !blanked);return;}
+  if(off==0x1a4){assert(value==3 && (!blanked || (stops && !i9100_lpm_battery.connected)));return;}
   assert(off==0x188);blanked=value&0x1000000;
   if(!blanked){last_unblank=seconds();unblank_ticks=ticks;}else last_blank_ticks=ticks;
   return;
@@ -133,7 +135,8 @@ static void lpm_write(unsigned base,unsigned off,uint32_t value){
  if(base==0x10020000){
   if(off==0x808)pmu2=value;
   else if(off==0x80c)pmu3=value;
-  else if(off==0x330c){assert(!(value&256));longjmp(escaped,3);}
+  else if(off==0x330c){assert(!(value&256) && blanked && !i9100_lpm_battery.stop_uncertain);
+   power_cut_requested++;if(scenario!=28)longjmp(escaped,3);}
   else assert(0);return;
  }
  assert(base==0x10050000 || base==0x10490000);
@@ -164,7 +167,7 @@ int i9100_power_poll(struct i9100_power_state*s){assert(s->io.cookie==&i9100_lpm
  if(scenario==22 && report_delayed){s->percent=0;s->millivolts=3199;}
  return 0;}
 int i9100_power_stop(struct i9100_power_state*s){s->enabled=s->charging=0;stops++;stop_sequence++;
- if((scenario==12 || scenario==23 || scenario==24 || scenario==26) && !failed_stop){failed_stop=1;s->stop_uncertain=1;return 0;}
+ if((scenario==12 || scenario==23 || scenario==24 || scenario==26 || scenario==27) && !failed_stop){failed_stop=1;s->stop_uncertain=1;return 0;}
  s->stop_uncertain=0;return 1;}
 int i9100_power_pmic_read(void*c,unsigned r,uint8_t*v){(void)c;(void)r;(void)v;return 0;}
 int i9100_power_pmic_write(void*c,unsigned r,uint8_t v){(void)c;(void)r;(void)v;return 0;}
@@ -304,9 +307,9 @@ int main(int argc,char **argv){
  alarm(20); /* A stuck offline model cannot hold a CPU indefinitely. */
  for(scenario=1;scenario<=
 #ifdef I9100_PANEL_SLEEP_BUILD
- 26
+ 28
 #else
- 26
+ 28
 #endif
  ;scenario++){
   fprintf(stderr,"SCENARIO %u begin\n",scenario);fflush(stderr);
@@ -321,6 +324,7 @@ int main(int argc,char **argv){
   i9100_lpm_boot_next=0;
   power_init_calls=failed_stop=stop_sequence=last_boot_stage=fault_reports=boot_admission=slow_sample=slow_render=0;
   usb_recovery_taken=usb_stop_proofs=usb_stop_result=0;
+  power_cut_requested=0;
   gate_duplicate_polls=policy_polls=report_delayed=0;last_policy_ticks=0;
   first_key_seen=last_key_seen=unblank_ticks=last_blank_ticks=0;
   i9100_boot_charge_failure(99);assert(!i9100_lpm_boot_fault && !power_init_calls); /* ordinary boot */
@@ -421,6 +425,8 @@ int main(int argc,char **argv){
    assert(!pmu2 && !pmu3 && i9100_lpm_download_attempts==1 && i9100_lpm_download_denied==1);
    assert(i9100_lpm_boot_active && i9100_lpm_battery.charge_start==12345 && i9100_lpm_boot_polls>35);
   }
+  if(scenario==27)assert(result==3 && failed_stop && stops==3 && power_cut_requested==1 && !pmu2 && !pmu3);
+  if(scenario==28)assert(result==3 && stops==1 && power_cut_requested==1 && !pmu2 && !pmu3);
   if(result==2)assert(stops==1 && i9100_lpm_download_confirmed==1 && !i9100_lpm_boot_active);
   fprintf(stderr,"SCENARIO %u done\n",scenario);fflush(stderr);
  }
