@@ -403,18 +403,30 @@ def capture_ui_observations(kernel, symbols, out):
             result['audio_owners']=dict(count=count,version=version,rows=rows,retention='owner at original first-task wait; correlate wait sequence')
     key='_i9100_audio_owner_stack'
     if key in symbols.values:
-        data=kernel.read(symbols[key],80*4);(out/'audio-owner-stack.bin').write_bytes(data)
+        data=kernel.read(symbols[key],80*4)
+        retained=out/'audio-owner-stack.bin'
+        retained.write_bytes(data)
         w=struct.unpack_from('<16I',data)
+        prefix=b''
         if w[0]:
-            if w[0]!=1 or w[1]!=1 or not 1<=w[4]<=8 or w[10]!=256 or w[7]!=w[8]+248 or w[14]>1 or w[15]:
+            if (w[0]!=1 or w[1] not in (1,2) or not 1<=w[4]<=8 or w[10]!=256 or
+                w[7]!=w[8]+248 or w[14]>1 or (w[1]==1 and w[15])):
                 raise ValueError('Unknown audio owner stack schema')
             if w[12]!=0x30e52055+w[13] or w[7]&3 or not 4096<=w[8] or w[7]>0x3ffffff8:
                 raise ValueError('Audio owner stack has no matching original caller')
             raw=data[64:];matching=not w[9] and struct.unpack_from('<2I',raw,248)==(w[11],w[12])
             if bool(w[14])!=matching:raise ValueError('Audio owner stack frame validation disagrees')
+            if w[1]==2 and w[15]==0:
+                if not matching or w[8]<4096+768:
+                    raise ValueError('Earlier audio owner stack has no valid anchor')
+                prefix=kernel.read(symbols[key]+len(data),768)
+                with retained.open('ab') as stream:
+                    stream.write(prefix)
             result['audio_owner_stack']=dict(version=w[1],pid=w[2],task=w[3],wait_sequence=w[4],
                 owner_low=w[5],owner_high=w[6],frame=w[7],start=w[8],copy_error=w[9],bytes=w[10],
                 previous=w[11],lr=w[12],slide=w[13],frame_matches=matching,raw_hex=raw.hex())
+            if w[1]==2:
+                result['audio_owner_stack'].update(earlier_copy_error=w[15],earlier_raw_hex=prefix.hex())
             if matching:
                 # Candidate interpretation of the original fed0 prologue;
                 # raw bytes remain primary until the plugin map is proven.
@@ -431,6 +443,34 @@ def capture_ui_observations(kernel, symbols, out):
                     if (owner['pid'],owner['task'],owner['owner_low'],owner['owner_high'])!=(w[2],w[3],w[5],w[6]) or not any(
                         (f['fp'],f['previous'],f['lr'])==(w[7],w[11],w[12]) for f in owner['frame_rows']):
                         raise ValueError('Audio owner stack belongs to another owner walk')
+                    if prefix:
+                        start=w[8]-len(prefix)
+                        if start<owner['sp']:
+                            raise ValueError('Earlier stack starts below the sampled stack pointer')
+                        stack=prefix+raw
+                        frames=owner['frame_rows']
+                        for outer, wrapper, anchor in zip(frames,frames[1:],frames[2:]):
+                            # Match the two original VirtualAudio return sites
+                            # and their frame links to the CoreAudio anchor.
+                            slide=wrapper['lr']-0x100a5
+                            if (slide<4096 or slide&4095 or outer['lr']!=slide+0x10d9d or
+                                outer['previous']!=wrapper['fp'] or wrapper['previous']!=w[7] or
+                                anchor['fp']!=w[7] or anchor['lr']!=w[12]):
+                                continue
+                            sp=((wrapper['fp']-88)&~15)-0x220
+                            offset=sp-start
+                            links=(outer['fp']-start,wrapper['fp']-start)
+                            if (not 0<=offset<=len(stack)-0x220 or
+                                not all(0<=link<=len(stack)-8 for link in links) or
+                                not all(struct.unpack_from('<2I',stack,link)==(f['previous'],f['lr'])
+                                        for link,f in zip(links,(outer,wrapper)))):
+                                continue
+                            guard,flag=struct.unpack_from('<IB',stack,offset+0x44)
+                            stage=struct.unpack_from('<I',stack,offset+0x1f0)[0]
+                            result['audio_owner_stack']['candidate_outer_guard']=dict(
+                                sp=sp,plugin_slide=slide,object=guard,release_byte=flag,
+                                cleanup_stage=stage,matches_wait_mutex=bool(guard and guard+12==owner['wait_mutex']))
+                            break
             if '_i9100_audio_owner_diag' in symbols.values and not matched_owner:
                 raise ValueError('Audio owner stack has no published matching owner walk')
     key='_i9100_media_threads'

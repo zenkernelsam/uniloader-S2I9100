@@ -108,19 +108,48 @@ if a.owner_fixture:
         stack_raw=stack_path.read_bytes()
         stack=decode('owner-stack',stack_raw,stack_symbols,'audio_owner_stack')
         assert stack['frame_matches'] and stack['candidate_guard']==dict(sp=0x30750,lock_return=1,mutex=0x12000,release_byte=1,cleanup_stage=7)
-        for label,word,value in [('stack-version',1,2),('stack-sequence',4,9),('stack-length',10,252),('stack-caller',12,0x310fdd65),('stack-match',14,0)]:
+        for label,word,value in [('stack-version',1,3),('stack-sequence',4,9),('stack-length',10,252),('stack-caller',12,0x310fdd65),('stack-match',14,0)]:
             changed=bytearray(stack_raw);struct.pack_into('<I',changed,word*4,value)
             try:decode(label,bytes(changed),stack_symbols,'audio_owner_stack');raise AssertionError('Bad stack accepted')
             except ValueError:pass
         changed=bytearray(stack_raw);struct.pack_into('<I',changed,9*4,14);struct.pack_into('<I',changed,14*4,0)
+        if stack['version']==2:struct.pack_into('<I',changed,15*4,0xffffffff)
         badcopy=decode('stack-copy-failed',bytes(changed),stack_symbols,'audio_owner_stack')
         assert not badcopy['frame_matches'] and 'candidate_guard' not in badcopy
         changed=bytearray(stack_raw);struct.pack_into('<I',changed,78*4,0x30820);struct.pack_into('<I',changed,14*4,0)
+        if stack['version']==2:struct.pack_into('<I',changed,15*4,0xffffffff)
         moved=decode('stack-frame-moved',bytes(changed),stack_symbols,'audio_owner_stack')
         assert not moved['frame_matches'] and 'candidate_guard' not in moved
         mixed=Symbols();mixed.values={'_i9100_audio_owner_diag':0x1000,'_i9100_audio_owner_stack':0x4000}
         try:decode('stack-other-walk',{0x1000:owner_raw,0x4000:stack_raw},mixed,'audio_owner_stack');raise AssertionError('Unrelated owner stack accepted')
         except ValueError:pass
+        old_stack=bytearray(stack_raw[:320]);struct.pack_into('<I',old_stack,4,1)
+        assert decode('stack-v1',old_stack,stack_symbols,'audio_owner_stack')['candidate_guard']==stack['candidate_guard']
+        if stack['version']==2:
+            assert bytes.fromhex(stack['earlier_raw_hex'])==bytes([0xa5])*768
+            extended=bytearray(stack_raw)
+            owners_with_frames=bytearray(owner_raw)
+            for index,value in ((5,578),(10,3),(29,0x30000)):
+                struct.pack_into('<I',owners_with_frames,(4+index)*4,value)
+            struct.pack_into('<9I',owners_with_frames,(4+46)*4,
+                0x30610,0x306e8,0x150d9d,0x306e8,0x30808,0x1500a5,0x30808,0x30818,0x30f52055)
+            struct.pack_into('<IB',extended,320+0x304b4-0x30410,0x11ff4,1)
+            struct.pack_into('<I',extended,320+0x30660-0x30410,0x3d)
+            struct.pack_into('<2I',extended,320+0x30610-0x30410,0x306e8,0x150d9d)
+            struct.pack_into('<2I',extended,320+0x306e8-0x30410,0x30808,0x1500a5)
+            verified=decode('stack-v2-outer',{0x1000:owners_with_frames,0x4000:extended},mixed,'audio_owner_stack')
+            assert verified['candidate_outer_guard']==dict(sp=0x30470,plugin_slide=0x140000,object=0x11ff4,
+                release_byte=1,cleanup_stage=0x3d,matches_wait_mutex=True)
+            struct.pack_into('<I',extended,15*4,14)
+            failed=decode('stack-v2-earlier-fault',{0x1000:owners_with_frames,0x4000:extended},mixed,'audio_owner_stack')
+            assert failed['earlier_copy_error']==14 and not failed['earlier_raw_hex'] and 'candidate_outer_guard' not in failed
+            struct.pack_into('<I',extended,15*4,0)
+            raw_drift=bytearray(extended);struct.pack_into('<I',raw_drift,320+0x30610-0x30410,0x306ec)
+            drift=decode('stack-v2-moved-frame',{0x1000:owners_with_frames,0x4000:raw_drift},mixed,'audio_owner_stack')
+            assert 'candidate_outer_guard' not in drift
+            struct.pack_into('<I',owners_with_frames,(4+46+2)*4,0x150d9f)
+            mismatch=decode('stack-v2-other-callsite',{0x1000:owners_with_frames,0x4000:extended},mixed,'audio_owner_stack')
+            assert 'candidate_outer_guard' not in mismatch
     deep_path=a.owner_fixture.with_name('audio-owner-deep.bin')
     if deep_path.exists():
         deep=decode('deep-owner',deep_path.read_bytes(),owner_symbols,'audio_owners')
