@@ -998,6 +998,15 @@ void usbcdc_poll(void)
 		}
 	}
 drain:
+ if(charge_identity && charge_ep0_inflight){
+  /* A polled status completion must not depend on a summary bit from
+   * the earlier GINTSTS/DAINT snapshot. Only this pending EP0 transfer
+   * owns these authoritative W1C bits; faults still outrank XFRC. */
+  uint32_t ei=DIEPINT(0);
+  if(ei&(DXEPINT_XFERCOMPL|DXEPINT_AHBERR|DXEPINT_TIMEOUT|DXEPINT_EPDISBLD)){
+   USB_DIEPINT_ACK(0,ei);charge_ep0_indone(ei);
+  }
+ }
  if(charge_identity && ep1_busy)charge_ep1_complete(DIEPINT(1));
  if(charge_identity){
   ep0_kick();charge_open_ready();

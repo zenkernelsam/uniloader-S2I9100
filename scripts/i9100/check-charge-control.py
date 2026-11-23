@@ -63,6 +63,21 @@ static void setup(unsigned rt,unsigned rq,unsigned value){setup_pending(rt,rq,va
  if(charge_identity && charge_ep0_state==CE0_SIN)charge_ep0_indone(DXEPINT_XFERCOMPL);
  if(charge_identity)charge_open_ready();}
 int main(void){
+ /* Polling may see endpoint completion after the earlier summary read.
+  * Real EP0 XFRC releases DTR; a fault+XFRC never opens it. */
+ reset();host_open=charge_session.opened=0;
+ setup_pending(0x21,0x22,1);
+ assert(!host_open && charge_ep0_inflight && charge_session.pending_dtr==1);
+ GINTSTS=0;DAINT=0;DIEPINT(0)=DXEPINT_XFERCOMPL;
+ usbcdc_poll();
+ assert(host_open && charge_session.opened && !charge_session.pending_dtr &&
+        !charge_ep0_inflight && !(DIEPINT(0)&DXEPINT_XFERCOMPL) && ep1_busy);
+ reset();host_open=charge_session.opened=0;setup_pending(0x21,0x22,1);
+ GINTSTS=0;DAINT=0;DIEPINT(0)=DXEPINT_XFERCOMPL|DXEPINT_TIMEOUT;usbcdc_poll();
+ assert(!host_open && charge_session.fault==I9U_IO && !ep1_busy);
+ reset();host_open=charge_session.opened=0;setup_pending(0x21,0x22,1);
+ GINTSTS=0;DAINT=0;DIEPINT(0)=0;usbcdc_poll();
+ assert(!host_open && !ep1_busy && charge_ep0_inflight);
  /* Bulk stays unarmed until the real DTR status completes. Reset/RX
   * combinations must not pop an old FIFO after endpoint reinitialization. */
  reset();host_open=charge_session.opened=0;ring_push("closed log\n");ep1_kick();assert(!ep1_busy);
