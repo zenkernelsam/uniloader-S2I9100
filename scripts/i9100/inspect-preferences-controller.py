@@ -18,6 +18,49 @@ ui = module('preferences_owner', 'ui-session.py')
 app = module('preferences_application', 'inspect-ui-app.py')
 b = ui.b
 
+def decode_assets_queries(raw,first_failure,before,after,first_before=None,first_after=None):
+    b.o.require(len(raw)==4*(4+16*80) and len(first_failure)==320,'Query snapshot size differs')
+    version,capacity,stride,sequence=struct.unpack_from('<4I',raw)
+    b.o.require((version,capacity,stride)==(1,16,80),'Unknown assets query schema')
+    def row(data,offset=0):
+        w=struct.unpack_from('<80I',data,offset)
+        if not w[0]:return None
+        b.o.require(w[10]==1 and w[5]==2 and not w[15]&~15,'Malformed assets query row')
+        b.o.require(w[78]<=64 and w[79]<=128,'Query string copy bound differs')
+        b.o.require(not w[15]&14 or w[15]&1,'Decoded query fields require copied ABI')
+        b.o.require(not w[15]&1 or not w[11],'ABI success conflicts with copy error')
+        b.o.require(not w[15]&2 or not w[12],'Operation success conflicts with copy error')
+        b.o.require(not w[15]&4 or not w[13],'Path success conflicts with copy error')
+        b.o.require(not w[15]&8 or not w[14],'Decision success conflicts with copy error')
+        for mask,lo,hi,maximum,length_index in ((2,112,176,64,78),(4,176,304,128,79)):
+            if w[15]&mask:
+                copied=w[length_index];field=data[offset+lo:offset+hi]
+                b.o.require(0<copied<=maximum and field[copied-1]==0 and b'\0' not in field[:copied-1],
+                            'Query successful string length/terminator differs')
+        names=('sequence','pid','idversion','task','thread','stage','error','result','pc','lr','version',
+               'abi_copy_error','operation_copy_error','path_copy_error','decision_copy_error','validity')
+        value=dict(zip(names,w[:16]))
+        value['arguments_u64']=[w[16+n*2]|w[17+n*2]<<32 for n in range(6)]
+        value['operation']=data[offset+112:offset+176].split(b'\0')[0].decode('utf8','replace') if w[15]&2 else None
+        value['path']=data[offset+176:offset+304].split(b'\0')[0].decode('utf8','replace') if w[15]&4 else None
+        value['decision']=w[76]|w[77]<<32 if w[15]&8 else None
+        b.o.require(not w[6] or value['decision'] is None,'Failed query cannot publish a decision')
+        return value
+    rows=[]
+    for n in range(16):
+        value=row(raw,16+n*320)
+        if value and max(1,sequence-15)<=value['sequence']<=sequence and ((value['sequence']-1)&15)==n:rows.append(value)
+    failed=row(first_failure)
+    if failed:
+        b.o.require(failed['error'] and failed['operation']=='file-write-data' and
+                    failed['path'] is not None,'First failure is not a complete failed write query')
+    return dict(available=True,sequence_before=before,sequence=sequence,sequence_after=after,
+                stable=before==sequence==after,rows=sorted(rows,key=lambda r:r['sequence']),
+                first_failed_write=failed,
+                first_failure_stable=(first_before is not None and first_after is not None and
+                                      first_before==first_after==struct.unpack_from('<I',first_failure)[0]),
+                limit='Original operation2 ABI/path/results, sequential bounded observations; no permission change')
+
 def assets_snapshot(kernel,symbols,output,label):
     if '_i9100_assets_diag' not in symbols.values:return dict(available=False)
     address=symbols['_i9100_assets_diag'];before=kernel.u32(address+12)
@@ -42,6 +85,14 @@ def assets_snapshot(kernel,symbols,output,label):
     (output/(label+'-first-failure.bin')).write_bytes(failure)
     result=dict(available=True,sequence_before=before,sequence=sequence,sequence_after=after,
                 stable=before==sequence==after,rows=sorted(rows,key=lambda r:r['sequence']),first_failure=decode(failure))
+    if '_i9100_assets_query_diag' in symbols.values:
+        qa=symbols['_i9100_assets_query_diag'];qb=kernel.u32(qa+12)
+        query=kernel.read(qa,4*(4+16*80));qe=kernel.u32(qa+12)
+        fa=symbols['_i9100_assets_query_first_failure'];fb=kernel.u32(fa)
+        failed=kernel.read(fa,320);fe=kernel.u32(fa)
+        (output/(label+'-queries.bin')).write_bytes(query)
+        (output/(label+'-query-first-failure.bin')).write_bytes(failed)
+        result['sandbox_queries']=decode_assets_queries(query,failed,qb,qe,fb,fe)
     if '_i9100_assets_abort_diag' in symbols.values:
         at=symbols['_i9100_assets_abort_diag'];first=kernel.u32(at+4)
         data=kernel.read(at,(4+17+256)*4)

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline refusal tests for real Settings input readiness; no device imports open ports."""
-import copy, importlib.util, subprocess, sys, unittest, uuid
+import copy, importlib.util, struct, subprocess, sys, unittest, uuid
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +79,68 @@ class GateTests(unittest.TestCase):
         self.assertEqual(result.returncode,2)
         self.assertIn('not allowed with argument',result.stderr)
         self.assertNotIn('OPEN_OK',result.stdout)
+
+class QueryDecodeTests(unittest.TestCase):
+    def fixture(self,error=103,validity=7):
+        raw=bytearray(4*(4+16*80));struct.pack_into('<4I',raw,0,1,16,80,1)
+        words=[0]*80
+        words[:16]=[1,42,43,0x1234,0x5678,2,error,0,0x39308000,0x393082d9,1,0,0,0,0,validity]
+        words[18]=42;words[20]=0x100000;words[22]=1;words[24]=0x100100;words[26]=2
+        words[78]=16;words[79]=len(b'/var/mobile/Media/PhotoData/Photos.sqlite\0')
+        struct.pack_into('<80I',raw,16,*words)
+        raw[16+112:16+128]=b'file-write-data\0'
+        path=b'/var/mobile/Media/PhotoData/Photos.sqlite\0'
+        raw[16+176:16+176+len(path)]=path
+        first=bytes(raw[16:336])
+        return raw,first
+
+    def test_failed_query_keeps_path_and_unknown_decision(self):
+        raw,first=self.fixture()
+        result=p.decode_assets_queries(raw,first,1,1,1,1)
+        self.assertTrue(result['stable'])
+        self.assertTrue(result['first_failure_stable'])
+        row=result['first_failed_write']
+        self.assertEqual(row['operation'],'file-write-data')
+        self.assertEqual(row['path'],'/var/mobile/Media/PhotoData/Photos.sqlite')
+        self.assertIsNone(row['decision'])
+        self.assertEqual(row['arguments_u64'][3],1)
+
+    def test_success_keeps_real_denial_and_non_atomic_ring_flag(self):
+        raw,first=self.fixture(0,15)
+        struct.pack_into('<2I',raw,16+76*4,1,0)
+        result=p.decode_assets_queries(raw,bytes(320),1,2)
+        self.assertFalse(result['stable'])
+        self.assertEqual(result['rows'][0]['decision'],1)
+
+    def test_failure_with_decision_is_rejected(self):
+        raw,first=self.fixture(103,15)
+        with self.assertRaisesRegex(ValueError,'Failed query'):
+            p.decode_assets_queries(raw,bytes(320),1,1)
+
+    def test_unknown_abi_fields_stay_raw_without_truncating_pointer(self):
+        raw,first=self.fixture(103,1)
+        struct.pack_into('<I',raw,16+21*4,1)
+        result=p.decode_assets_queries(raw,bytes(320),1,1)
+        self.assertIsNone(result['rows'][0]['operation'])
+        self.assertIsNone(result['rows'][0]['path'])
+        self.assertEqual(result['rows'][0]['arguments_u64'][2],0x100100000)
+
+    def test_partial_or_unknown_records_are_rejected(self):
+        raw,first=self.fixture()
+        with self.assertRaises(ValueError):p.decode_assets_queries(raw[:-4],first,1,1)
+        struct.pack_into('<I',raw,16+15*4,16)
+        with self.assertRaises(ValueError):p.decode_assets_queries(raw,bytes(320),1,1)
+
+    def test_first_failure_publication_change_is_not_stable(self):
+        raw,first=self.fixture()
+        result=p.decode_assets_queries(raw,first,1,1,0,1)
+        self.assertFalse(result['first_failure_stable'])
+
+    def test_inconsistent_validity_or_terminator_is_rejected(self):
+        for word,value in ((15,6),(12,14),(79,2)):
+            with self.subTest(word=word):
+                raw,first=self.fixture();struct.pack_into('<I',raw,16+word*4,value)
+                with self.assertRaises(ValueError):p.decode_assets_queries(raw,bytes(320),1,1)
 
 if __name__=='__main__':unittest.main()
 
