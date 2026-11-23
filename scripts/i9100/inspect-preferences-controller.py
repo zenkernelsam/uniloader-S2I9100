@@ -42,13 +42,27 @@ def assets_snapshot(kernel,symbols,output,label):
     (output/(label+'-first-failure.bin')).write_bytes(failure)
     result=dict(available=True,sequence_before=before,sequence=sequence,sequence_after=after,
                 stable=before==sequence==after,rows=sorted(rows,key=lambda r:r['sequence']),first_failure=decode(failure))
+    if '_i9100_assets_abort_diag' in symbols.values:
+        at=symbols['_i9100_assets_abort_diag'];first=kernel.u32(at+4)
+        data=kernel.read(at,(4+17+256)*4)
+        trace=kernel.read(symbols['_i9100_assets_abort_trace'],116)
+        last=kernel.u32(at+4);head=struct.unpack_from('<4I',data)
+        b.o.require(head[0]==1 and head[1] in (0,1) and head[3] in (0,1024),'Unknown assets abort schema')
+        (output/(label+'-abort.bin')).write_bytes(data)
+        (output/(label+'-abort-trace.bin')).write_bytes(trace)
+        w=struct.unpack('<29I',trace);b.o.require(w[6]<=16,'Abort frame count outside bound')
+        result['abort']=dict(published=head[1],stable=first==head[1]==last,
+            copy_error=head[2],stack_bytes=head[3],pid=w[0],task=hex(w[1]),pc=hex(w[2]),lr=hex(w[3]),
+            sp=hex(w[4]),fp=hex(w[5]),frame_error=w[7],frames=[hex(x) for x in w[8:8+w[6]]],
+            registers=dict(zip([f'r{i}' for i in range(13)]+['sp','lr','pc','cpsr'],
+                [hex(x) for x in struct.unpack_from('<17I',data,16)])))
     (output/(label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
     return result
 
-def verify_home_tile(frame,reference,symbols,output):
+def verify_home_tile(frame,reference,symbols,output,reference_build=None):
     reference=b.o.confined(reference,b.f.REPO/'out')
     old=json.loads(reference.read_text())
-    b.o.require(old['tag']==symbols.tag and frame['tag']==symbols.tag,'Home reference BUILD differs')
+    b.o.require(old['tag']==(reference_build or symbols.tag) and frame['tag']==symbols.tag,'Home reference BUILD differs')
     for item in (old,frame):
         b.o.require((item['width'],item['height'],item['stride'],item['format'])==
                     (480,800,1920,'BGRX32'),'Home tile geometry differs')
@@ -59,7 +73,9 @@ def verify_home_tile(frame,reference,symbols,output):
     def tile(raw):
         return b''.join(raw[y*1920+x*4:y*1920+x*4+3] for y in range(446,500) for x in range(273,327))
     a,c=tile(before),tile(current)
+    b.o.require(len(set(a))>=8,'Blank/uniform home reference cannot authorize input')
     result=dict(reference=str(reference),rectangle=[273,446,54,54],
+                reference_build=old['tag'],current_build=symbols.tag,visual_only=True,
                 reference_sha256=hashlib.sha256(a).hexdigest(),
                 current_sha256=hashlib.sha256(c).hexdigest(),matched=a==c)
     (output/'gear-proof.json').write_text(json.dumps(result,indent=2)+'\n')
@@ -273,6 +289,8 @@ def main():
     route.add_argument('--home-first',action='store_true',help='Operator has verified an app/Spotlight page requiring one Home transition')
     route.add_argument('--previous-page',action='store_true',help='Operator verified the second icon page; swipe right once')
     parser.add_argument('--gear-reference',type=Path,help='Verified same-BUILD first-page frame result.json')
+    parser.add_argument('--gear-reference-build',help='Explicit older BUILD for pixel-only template; never used for memory decoding')
+    parser.add_argument('--sleep-wake',action='store_true',help='Qualify one sleep/wake transition before opening the UI')
     parser.add_argument('--row', choices=('wallpaper','general'), default='wallpaper')
     parser.add_argument('--files', action='store_true', help='Retain file observer before and immediately after UI input')
     parser.add_argument('--frame-only',action='store_true',help='Capture UI promptly without the long controller/specifier walk')
@@ -283,6 +301,8 @@ def main():
         parser.error('Verify current page and select --from-home, --home-first or --previous-page before UI input')
     if args.open_wallpaper and not args.gear_reference:
         parser.error('UI input requires --gear-reference for the actual Settings icon')
+    if args.gear_reference_build and (len(args.gear_reference_build)!=16 or any(c not in '0123456789abcdef' for c in args.gear_reference_build)):
+        parser.error('Explicit visual reference build must be 16 lowercase hex')
     symbols = b.m.Symbols(b.o.confined(args.kernel, b.f.REPO/'out'))
     out = b.o.confined(args.output, b.f.REPO/'out'); b.o.require(not out.exists(), 'Fresh evidence required')
     layout = json.loads((b.o.ROOT/'research/ios6-alert-dismiss-20261117-0200/ui-runtime-layout.json').read_text())
@@ -308,6 +328,9 @@ def main():
                 if args.files: file_snapshot(kernel,symbols,out,'files-before')
                 if args.assets: assets_snapshot(kernel,symbols,out,'assets-before')
                 if args.open_wallpaper:
+                    if args.sleep_wake and not ui.wake_status(kernel,symbols)['blanked']:
+                        ui.input_task(session,kernel,symbols,dict(action='power',ms=200))
+                        b.o.require(ui.wake_status(kernel,symbols)['blanked']==1,'Sleep transition absent; no UI input')
                     if ui.wake_status(kernel, symbols)['blanked']:
                         ui.wake_swipe(session, kernel, symbols, dict(xy=[95,730,360,730], ms=600), record)
                     if args.home_first:
@@ -316,7 +339,7 @@ def main():
                         ui.input_task(session,kernel,symbols,dict(action='swipe',xy=[70,300,420,300],ms=600)); time.sleep(1)
                     frame_dir=out/'home-frame';frame_dir.mkdir()
                     home=b.frame.capture_frame(kernel,symbols,frame_dir,device,32768,record)
-                    verify_home_tile(home,args.gear_reference,symbols,out)
+                    verify_home_tile(home,args.gear_reference,symbols,out,args.gear_reference_build)
                     ui.input_task(session,kernel,symbols,dict(action='tap',xy=[300,470],ms=200))
                     # A queued tap does not mean the cold app is interactive.
                     # Observe successful startup before sending the next tap.
@@ -334,6 +357,7 @@ def main():
                     result = capture(session, kernel, symbols, out, layout)
                 target = out/'frame'; target.mkdir()
                 result['frame'] = b.frame.capture_frame(kernel,symbols,target,device,32768,record)
+                if args.assets: result['assets_final']=assets_snapshot(kernel,symbols,out,'assets-final')
                 (out/'controllers.json').write_text(json.dumps(result,indent=2)+'\n')
                 record('DONE', pid=result['pid'], objects=len(result['objects']))
             except BaseException as error:
