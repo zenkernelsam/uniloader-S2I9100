@@ -56,6 +56,18 @@ def assets_snapshot(kernel,symbols,output,label):
             sp=hex(w[4]),fp=hex(w[5]),frame_error=w[7],frames=[hex(x) for x in w[8:8+w[6]]],
             registers=dict(zip([f'r{i}' for i in range(13)]+['sp','lr','pc','cpsr'],
                 [hex(x) for x in struct.unpack_from('<17I',data,16)])))
+    if '_i9100_assets_exception_diag' in symbols.values:
+        at=symbols['_i9100_assets_exception_diag'];first=kernel.u32(at+4)
+        data=kernel.read(at,240*4);last=kernel.u32(at+4);w=struct.unpack('<240I',data)
+        b.o.require(w[0]==1 and w[1] in (0,1) and w[8]<=254 and w[9]<=510,'Unknown assets exception snapshot')
+        (output/(label+'-exception.bin')).write_bytes(data)
+        def text(offset,n,encoding):
+            raw=data[offset*4:offset*4+n]
+            return raw.decode('utf-8' if encoding==1 else 'utf-16le','replace') if n and encoding in (1,2) else None
+        result['exception']=dict(published=w[1],stable=first==w[1]==last,stage_error=w[2],
+            wrapper=hex(w[3]),adjusted=hex(w[4]),object=hex(w[5]),name_pointer=hex(w[6]),reason_pointer=hex(w[7]),
+            name_error=w[12],reason_error=w[13],name=text(48,w[8],w[10]),reason=text(112,w[9],w[11]),
+            objc_frame=hex(w[15]))
     (output/(label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
     return result
 
