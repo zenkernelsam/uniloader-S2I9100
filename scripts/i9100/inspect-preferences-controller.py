@@ -71,7 +71,7 @@ def assets_snapshot(kernel,symbols,output,label):
     (output/(label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
     return result
 
-def verify_home_tile(frame,reference,symbols,output,reference_build=None):
+def verify_home_tile(frame,reference,symbols,output,reference_build=None,frame_dir=None,require_match=True):
     reference=b.o.confined(reference,b.f.REPO/'out')
     old=json.loads(reference.read_text())
     b.o.require(old['tag']==(reference_build or symbols.tag) and frame['tag']==symbols.tag,'Home reference BUILD differs')
@@ -79,7 +79,8 @@ def verify_home_tile(frame,reference,symbols,output,reference_build=None):
         b.o.require((item['width'],item['height'],item['stride'],item['format'])==
                     (480,800,1920,'BGRX32'),'Home tile geometry differs')
     before=(reference.parent/'framebuffer.bin').read_bytes()
-    current=(output/'home-frame/framebuffer.bin').read_bytes()
+    frame_dir=frame_dir or output/'home-frame'
+    current=(frame_dir/'framebuffer.bin').read_bytes()
     b.o.require(hashlib.sha256(before).hexdigest()==old['raw_sha256'] and
                 hashlib.sha256(current).hexdigest()==frame['raw_sha256'],'Home frame bytes changed')
     def tile(raw):
@@ -91,7 +92,8 @@ def verify_home_tile(frame,reference,symbols,output,reference_build=None):
                 reference_sha256=hashlib.sha256(a).hexdigest(),
                 current_sha256=hashlib.sha256(c).hexdigest(),matched=a==c)
     (output/'gear-proof.json').write_text(json.dumps(result,indent=2)+'\n')
-    b.o.require(result['matched'],'Settings gear tile not at expected location; no app tap sent')
+    (frame_dir/'gear-proof.json').write_text(json.dumps(result,indent=2)+'\n')
+    if require_match:b.o.require(result['matched'],'Settings gear tile not at expected location; no app tap sent')
     return result
 
 def wait_application_ready(session,kernel,symbols,layout,output,record):
@@ -300,16 +302,19 @@ def main():
     route.add_argument('--from-home',action='store_true',help='Operator has verified the first icon page; do not send Home again')
     route.add_argument('--home-first',action='store_true',help='Operator has verified an app/Spotlight page requiring one Home transition')
     route.add_argument('--previous-page',action='store_true',help='Operator verified the second icon page; swipe right once')
+    route.add_argument('--next-page',action='store_true',help='Operator verified Spotlight; swipe left once toward the first icon page')
     parser.add_argument('--gear-reference',type=Path,help='Verified same-BUILD first-page frame result.json')
     parser.add_argument('--gear-reference-build',help='Explicit older BUILD for pixel-only template; never used for memory decoding')
     parser.add_argument('--sleep-wake',action='store_true',help='Qualify one sleep/wake transition before opening the UI')
+    parser.add_argument('--wait-home',type=int,choices=range(0,181),default=0,
+        help='Bounded frame readiness polling; no application tap until the actual icon is visible')
     parser.add_argument('--row', choices=('wallpaper','general'), default='wallpaper')
     parser.add_argument('--files', action='store_true', help='Retain file observer before and immediately after UI input')
     parser.add_argument('--frame-only',action='store_true',help='Capture UI promptly without the long controller/specifier walk')
     parser.add_argument('--main-stack',action='store_true',help='Retain the current Preferences main-thread stack immediately after input')
     parser.add_argument('--assets',action='store_true',help='Save the scoped assetsd/launcher observer before and after input')
     args = parser.parse_args()
-    if args.open_wallpaper and not (args.from_home or args.home_first or args.previous_page):
+    if args.open_wallpaper and not (args.from_home or args.home_first or args.previous_page or args.next_page):
         parser.error('Verify current page and select --from-home, --home-first or --previous-page before UI input')
     if args.open_wallpaper and not args.gear_reference:
         parser.error('UI input requires --gear-reference for the actual Settings icon')
@@ -333,7 +338,7 @@ def main():
             try:
                 transport = b.f.WinTransport(device['port'], record)
                 session = ui.OwnerSession(transport, symbols.tag, record, stream, timeout=20,
-                                          seconds=360, allow_input_test=args.open_wallpaper)
+                                          seconds=600 if args.wait_home else 360, allow_input_test=args.open_wallpaper)
                 session.handshake(); kernel = b.m.Kernel(session, symbols)
                 answer, _ = session.command('panic-status')
                 b.o.require(answer == 'OK panic=0 seconds=00000000', 'Panic active')
@@ -343,15 +348,31 @@ def main():
                     if args.sleep_wake and not ui.wake_status(kernel,symbols)['blanked']:
                         ui.input_task(session,kernel,symbols,dict(action='power',ms=200))
                         b.o.require(ui.wake_status(kernel,symbols)['blanked']==1,'Sleep transition absent; no UI input')
+                    did_wake=False
                     if ui.wake_status(kernel, symbols)['blanked']:
                         ui.wake_swipe(session, kernel, symbols, dict(xy=[95,730,360,730], ms=600), record)
+                        did_wake=True
                     if args.home_first:
                         ui.input_task(session,kernel,symbols,dict(action='home',ms=200)); time.sleep(3)
                     elif args.previous_page:
                         ui.input_task(session,kernel,symbols,dict(action='swipe',xy=[70,300,420,300],ms=600)); time.sleep(1)
-                    frame_dir=out/'home-frame';frame_dir.mkdir()
-                    home=b.frame.capture_frame(kernel,symbols,frame_dir,device,32768,record)
-                    verify_home_tile(home,args.gear_reference,symbols,out,args.gear_reference_build)
+                    elif args.next_page:
+                        ui.input_task(session,kernel,symbols,dict(action='swipe',xy=[420,300,70,300],ms=600)); time.sleep(1)
+                    end=time.monotonic()+args.wait_home
+                    for index in range(7):
+                        frame_dir=out/('home-frame' if index==0 else f'home-frame-{index:02d}');frame_dir.mkdir()
+                        home=b.frame.capture_frame(kernel,symbols,frame_dir,device,32768,record)
+                        if args.wait_home:b.o.require(time.monotonic()<end,'Home readiness deadline expired; no app tap sent')
+                        proof=verify_home_tile(home,args.gear_reference,symbols,out,args.gear_reference_build,
+                            frame_dir,require_match=not args.wait_home)
+                        record('HOME_READY',matched=proof['matched'],attempt=index)
+                        if proof['matched']:break
+                        b.o.require(time.monotonic()+2<end,'Home readiness deadline expired; no app tap sent')
+                        if not did_wake and ui.wake_status(kernel,symbols)['blanked']:
+                            ui.wake_swipe(session,kernel,symbols,dict(xy=[95,730,360,730],ms=600),record)
+                            did_wake=True
+                        time.sleep(2)
+                    else:raise TimeoutError('Home readiness probe limit exhausted; no app tap sent')
                     ui.input_task(session,kernel,symbols,dict(action='tap',xy=[300,470],ms=200))
                     # A queued tap does not mean the cold app is interactive.
                     # Observe successful startup before sending the next tap.
