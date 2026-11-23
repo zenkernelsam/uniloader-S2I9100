@@ -57,7 +57,7 @@ def validate(task):
     if not isinstance(task,dict) or set(task)-{'id','action','xy','ms','frame','process','thread_limit'}:raise ValueError('Unknown task fields')
     if not re.fullmatch(r'[0-9]{4}',str(task.get('id',''))):raise ValueError('Four-digit task id required')
     action=task.get('action')
-    if action not in ('status','charge','charge-usb','density','diagnostics','frame','tap','swipe','home','power','wake-swipe','setup','app','stacks','close','reboot-download','poweroff-charge'):raise ValueError('Unknown task action')
+    if action not in ('status','charge','charge-usb','density','diagnostics','frame','tap','swipe','home','power','wake-swipe','setup','app','stacks','preferences','close','reboot-download','poweroff-charge'):raise ValueError('Unknown task action')
     if 'frame' in task and type(task['frame']) is not bool:raise ValueError('frame must be boolean')
     if action in ('tap','swipe','home','power','wake-swipe'):
         xy=task.get('xy',[]);size=2 if action=='tap' else 4 if action in ('swipe','wake-swipe') else 0
@@ -83,7 +83,7 @@ def status(session,kernel,symbols):
     for key in ('valid','percent','mv','connected','charging','temp','reason','revision_value'):
         power[key]=struct.unpack('<i' if key in ('temp','reason') else '<I',kernel.read(symbols['_i9100_power_'+key],4))[0]
     hid=struct.unpack('<32I',kernel.read(symbols['_i9100_hid_execution_diag'],128))
-    return dict(root=root,panic=active,power=power,hid=dict(pid=hid[2],state=hid[1],installed=hid[10],callback=hid[16],digitizer=hid[17],gs=hid[18]))
+    return dict(root=root,panic=active,power=power,wake=wake_status(kernel,symbols),hid=dict(pid=hid[2],state=hid[1],installed=hid[10],callback=hid[16],digitizer=hid[17],gs=hid[18]))
 
 def input_task(session,kernel,symbols,task):
     home=task['action']=='home';power=task['action']=='power';key=home or power
@@ -216,6 +216,10 @@ def serve(a):
                         elif action=='setup':result['setup']=b.module('owner_setup','inspect-setup-controller.py').capture(session,kernel,symbols,main,layout,target)
                         elif action=='app':result['app']=b.module('owner_app','inspect-ui-app.py').capture(session,kernel,symbols,task.get('process','Setup'),layout,target,flags_only=True,geometry=True)
                         elif action=='stacks':result['stack']=b.stack.capture_process(session,kernel,task.get('process','Setup'),target,b.m,True,task.get('thread_limit',1),True)
+                        elif action=='preferences':
+                            inspector=b.module('owner_preferences','inspect-preferences-controller.py')
+                            result['files']=inspector.file_snapshot(kernel,symbols,target,'files-now')
+                            result['preferences']=inspector.capture(session,kernel,symbols,target,layout)
                         result['status']=status(session,kernel,symbols)
                         if action=='frame' or task.get('frame',action in ('tap','swipe','home','power','wake-swipe')):
                             image=target/'frame';image.mkdir();result['frame']=b.frame.capture_frame(kernel,symbols,image,device,32768,record)

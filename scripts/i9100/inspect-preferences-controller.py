@@ -4,7 +4,7 @@
 No Objective-C calls or memory writes. Optional original UI input opens Settings
 and its wallpaper row. Live ivar offsets account for superclass size changes.
 """
-import argparse, importlib.util, json, struct, time
+import argparse, hashlib, importlib.util, json, struct, time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,6 +17,97 @@ def module(name, filename):
 ui = module('preferences_owner', 'ui-session.py')
 app = module('preferences_application', 'inspect-ui-app.py')
 b = ui.b
+
+def assets_snapshot(kernel,symbols,output,label):
+    if '_i9100_assets_diag' not in symbols.values:return dict(available=False)
+    address=symbols['_i9100_assets_diag'];before=kernel.u32(address+12)
+    raw=kernel.read(address,(4+64*48)*4);after=kernel.u32(address+12)
+    version,capacity,stride,sequence=struct.unpack_from('<4I',raw)
+    b.o.require((version,capacity,stride)==(1,64,48),'Unknown assets observer schema')
+    (output/(label+'.bin')).write_bytes(raw)
+    def decode(data,offset=0):
+        w=struct.unpack_from('<48I',data,offset)
+        if not w[0]:return None
+        b.o.require(w[15]==1 and w[6] in (1,2),'Unknown assets observation row')
+        names=('sequence','pid','idversion','task','thread','syscall','stage','error','result','pc','lr','extra','child_pid','copy_error','argument_error','version')
+        r=dict(zip(names,w[:16]))
+        for name,start,length in (('name',64,16),('policy',80,32),('path_or_stderr',112,80)):
+            r[name]=data[offset+start:offset+start+length].split(b'\0')[0].decode('utf8','replace')
+        return r
+    rows=[]
+    for index in range(64):
+        r=decode(raw,16+index*192)
+        if r and max(1,sequence-63)<=r['sequence']<=sequence and ((r['sequence']-1)&63)==index:rows.append(r)
+    failure=kernel.read(symbols['_i9100_assets_first_failure'],192)
+    (output/(label+'-first-failure.bin')).write_bytes(failure)
+    result=dict(available=True,sequence_before=before,sequence=sequence,sequence_after=after,
+                stable=before==sequence==after,rows=sorted(rows,key=lambda r:r['sequence']),first_failure=decode(failure))
+    (output/(label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
+    return result
+
+def verify_home_tile(frame,reference,symbols,output):
+    reference=b.o.confined(reference,b.f.REPO/'out')
+    old=json.loads(reference.read_text())
+    b.o.require(old['tag']==symbols.tag and frame['tag']==symbols.tag,'Home reference BUILD differs')
+    for item in (old,frame):
+        b.o.require((item['width'],item['height'],item['stride'],item['format'])==
+                    (480,800,1920,'BGRX32'),'Home tile geometry differs')
+    before=(reference.parent/'framebuffer.bin').read_bytes()
+    current=(output/'home-frame/framebuffer.bin').read_bytes()
+    b.o.require(hashlib.sha256(before).hexdigest()==old['raw_sha256'] and
+                hashlib.sha256(current).hexdigest()==frame['raw_sha256'],'Home frame bytes changed')
+    def tile(raw):
+        return b''.join(raw[y*1920+x*4:y*1920+x*4+3] for y in range(446,500) for x in range(273,327))
+    a,c=tile(before),tile(current)
+    result=dict(reference=str(reference),rectangle=[273,446,54,54],
+                reference_sha256=hashlib.sha256(a).hexdigest(),
+                current_sha256=hashlib.sha256(c).hexdigest(),matched=a==c)
+    (output/'gear-proof.json').write_text(json.dumps(result,indent=2)+'\n')
+    b.o.require(result['matched'],'Settings gear tile not at expected location; no app tap sent')
+    return result
+
+def wait_application_ready(session,kernel,symbols,layout,output,record):
+    deadline = time.monotonic()+60
+    for index in range(16):
+        b.o.require(time.monotonic() < deadline,'Settings launch deadline expired; row input not sent')
+        probe = output/f'launch-{index:02d}'; probe.mkdir()
+        try:
+            state = app.capture(session,kernel,symbols,'Preferences',layout,probe,flags_only=True)
+        except ValueError as error:
+            if str(error) not in ('Process missing','UIApplication absent'): raise
+            state = None
+        ready = bool(state and state['ivars']['_delegate'] >= 4096 and
+                     state['flags']['calledNonSuspendedLaunchDelegate'] and
+                     not state['flags']['systemIsAnimatingApplicationLifecycleEvent'] and
+                     not state['flags']['isSuspended'] and
+                     not state['flags']['isSuspendedUnderLock'] and
+                     not state['flags']['blockInteractionEvents'])
+        b.o.require(time.monotonic() < deadline,'Settings launch deadline expired; row input not sent')
+        record('APPLICATION_READY',ready=ready,pid=state['pid'] if state else None)
+        if ready: return state
+        b.o.require(time.monotonic()+2 < deadline,'Settings launch never became ready; row input not sent')
+        time.sleep(2)
+    raise TimeoutError('Settings launch probe budget exhausted; row input not sent')
+
+def file_snapshot(kernel, symbols, output, label):
+    address = symbols['_i9100_ls_file_diag']
+    first = kernel.u32(address)
+    raw = kernel.read(address, (1+64*112)*4)
+    last = kernel.u32(address)
+    (output/(label+'.bin')).write_bytes(raw)
+    sequence = struct.unpack_from('<I',raw)[0]; rows = []
+    for index in range(64):
+        offset = 4+index*448; row = struct.unpack_from('<112I',raw,offset)
+        if not row[0] or not max(1,sequence-63) <= row[0] <= sequence: continue
+        rows.append(dict(sequence=row[0],pid=row[1],thread=hex(row[2]),syscall=row[3],
+                         error=row[4],result=row[5],fd=row[6],flags=hex(row[7]),
+                         bytes=row[9],pc=hex(row[12]),lr=hex(row[13]),
+                         path=raw[offset+64:offset+256].split(b'\0')[0].decode('utf8','replace'),
+                         path2=raw[offset+256:offset+448].split(b'\0')[0].decode('utf8','replace')))
+    result = dict(sequence_before=first,sequence=sequence,sequence_after=last,
+                  stable=first==sequence==last,rows=sorted(rows,key=lambda x:x['sequence']))
+    (output/(label+'.json')).write_text(json.dumps(result,indent=2)+'\n')
+    return result
 
 def capture(session, kernel, symbols, output, layout):
     strings = module('preferences_cache_strings', 'inspect-ui-hierarchy.py')
@@ -130,8 +221,15 @@ def _capture(session, kernel, symbols, output, layout, cache):
         b.o.require(read(address,24) == raw, 'Array changed during capture')
         return values
     def field(obj, name): return obj['fields'].get(name, {}).get('value', 0)
-    delegate = objectinfo(state['ivars']['_delegate']); result['delegate'] = delegate['address']
+    # UIApplicationMain can use a UIApplication subclass without a separate
+    # delegate. Retain that actual instance even before setDelegate:self.
+    delegate_address = state['ivars']['_delegate'] or int(state['application'],16)
+    delegate = objectinfo(delegate_address); result['delegate'] = delegate['address']
+    result['delegate_was_nil'] = state['ivars']['_delegate'] == 0
     b.o.require(delegate['name'] == 'PreferencesAppController', 'Wrong original Settings delegate')
+    if not field(delegate,'_window') or not field(delegate,'_controller'):
+        result['mode'] = 'Settings subclass has not installed its window/controller'
+        save(); return result
     window = objectinfo(field(delegate, '_window')); result['window'] = window['address']
     last_hit = field(window,'_lastMouseDownView')
     if last_hit:
@@ -170,8 +268,21 @@ def main():
     parser.add_argument('--kernel', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--open-settings', '--open-wallpaper', dest='open_wallpaper', action='store_true')
+    route=parser.add_mutually_exclusive_group()
+    route.add_argument('--from-home',action='store_true',help='Operator has verified the first icon page; do not send Home again')
+    route.add_argument('--home-first',action='store_true',help='Operator has verified an app/Spotlight page requiring one Home transition')
+    route.add_argument('--previous-page',action='store_true',help='Operator verified the second icon page; swipe right once')
+    parser.add_argument('--gear-reference',type=Path,help='Verified same-BUILD first-page frame result.json')
     parser.add_argument('--row', choices=('wallpaper','general'), default='wallpaper')
+    parser.add_argument('--files', action='store_true', help='Retain file observer before and immediately after UI input')
+    parser.add_argument('--frame-only',action='store_true',help='Capture UI promptly without the long controller/specifier walk')
+    parser.add_argument('--main-stack',action='store_true',help='Retain the current Preferences main-thread stack immediately after input')
+    parser.add_argument('--assets',action='store_true',help='Save the scoped assetsd/launcher observer before and after input')
     args = parser.parse_args()
+    if args.open_wallpaper and not (args.from_home or args.home_first or args.previous_page):
+        parser.error('Verify current page and select --from-home, --home-first or --previous-page before UI input')
+    if args.open_wallpaper and not args.gear_reference:
+        parser.error('UI input requires --gear-reference for the actual Settings icon')
     symbols = b.m.Symbols(b.o.confined(args.kernel, b.f.REPO/'out'))
     out = b.o.confined(args.output, b.f.REPO/'out'); b.o.require(not out.exists(), 'Fresh evidence required')
     layout = json.loads((b.o.ROOT/'research/ios6-alert-dismiss-20261117-0200/ui-runtime-layout.json').read_text())
@@ -194,13 +305,33 @@ def main():
                 session.handshake(); kernel = b.m.Kernel(session, symbols)
                 answer, _ = session.command('panic-status')
                 b.o.require(answer == 'OK panic=0 seconds=00000000', 'Panic active')
+                if args.files: file_snapshot(kernel,symbols,out,'files-before')
+                if args.assets: assets_snapshot(kernel,symbols,out,'assets-before')
                 if args.open_wallpaper:
                     if ui.wake_status(kernel, symbols)['blanked']:
                         ui.wake_swipe(session, kernel, symbols, dict(xy=[95,730,360,730], ms=600), record)
-                    ui.input_task(session,kernel,symbols,dict(action='home',ms=200)); time.sleep(.8)
-                    for xy in ([300,470],[220,480 if args.row=='general' else 600]):
-                        ui.input_task(session,kernel,symbols,dict(action='tap',xy=xy,ms=200)); time.sleep(1)
-                result = capture(session, kernel, symbols, out, layout)
+                    if args.home_first:
+                        ui.input_task(session,kernel,symbols,dict(action='home',ms=200)); time.sleep(3)
+                    elif args.previous_page:
+                        ui.input_task(session,kernel,symbols,dict(action='swipe',xy=[70,300,420,300],ms=600)); time.sleep(1)
+                    frame_dir=out/'home-frame';frame_dir.mkdir()
+                    home=b.frame.capture_frame(kernel,symbols,frame_dir,device,32768,record)
+                    verify_home_tile(home,args.gear_reference,symbols,out)
+                    ui.input_task(session,kernel,symbols,dict(action='tap',xy=[300,470],ms=200))
+                    # A queued tap does not mean the cold app is interactive.
+                    # Observe successful startup before sending the next tap.
+                    wait_application_ready(session,kernel,symbols,layout,out,record)
+                    ui.input_task(session,kernel,symbols,dict(action='tap',
+                        xy=[220,480 if args.row=='general' else 600],ms=200)); time.sleep(1)
+                if args.files: file_snapshot(kernel,symbols,out,'files-after')
+                if args.assets: assets_snapshot(kernel,symbols,out,'assets-after')
+                if args.main_stack:
+                    stack=b.stack.capture_process(session,kernel,'Preferences',out,b.m,True,1,True)
+                    (out/'stacks.json').write_text(json.dumps(dict(tag=symbols.tag,processes=[stack]),indent=2)+'\n')
+                if args.frame_only:
+                    result=dict(tag=symbols.tag,pid=None,mode='Frame and optional file observer; no controller walk',objects={})
+                else:
+                    result = capture(session, kernel, symbols, out, layout)
                 target = out/'frame'; target.mkdir()
                 result['frame'] = b.frame.capture_frame(kernel,symbols,target,device,32768,record)
                 (out/'controllers.json').write_text(json.dumps(result,indent=2)+'\n')
