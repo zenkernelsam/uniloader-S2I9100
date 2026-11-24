@@ -70,6 +70,7 @@
     "iokit/i9100_sipc4_transport.o",
     "iokit/i9100_usb_phy_shared.o",
     "iokit/i9100_cp_session.o",
+    "iokit/i9100_cm3663.o",
     "iokit/i9100_dma_native.cpo",
     "iokit/i9100_peripheral_native.cpo",
     "iokit/i9100_emmc_boot.cpo",
@@ -114,7 +115,7 @@
     "iokit/i9100_usb_phy_shared_native.cpo",
     "iokit/i9100_cp_session_native.cpo"
   ],
-  "patch_sha256": "0e94f2513cbd2c3c26f7cf29a4e78e0c8ac365df41dcffb24db5230ecde759d6",
+  "patch_sha256": "b05f9639893cdaee977e970a71520ff77df84c5023c2d7b144f191e87a6d0155",
   "applied": false,
   "hardware_enabled": false,
   "prerequisite": "Apply both XNU files.arm patches and regenerate iokit rules/full filelist first",
