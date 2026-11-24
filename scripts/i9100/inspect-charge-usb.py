@@ -41,16 +41,48 @@ def decode(raw,expected_source=None):
         limit='Retained original boot RAM snapshot; host receipt time is not its measurement time or proof of a live USB link')
     return row
 
-def capture(session,target,kernel_tag,package=None):
-    """Record that this BUILD cannot export the retained traces safely."""
+def capture(session,target,kernel_tag,package=None,kernel=None):
+    """Read the boot-time RAM copy, never the excluded retention page."""
     require(not target.exists(),'Fresh trace output required');target.mkdir()
     expected=None
     if package is not None:
         manifest=json.loads((Path(package)/'manifest.json').read_text(encoding='utf8'))
         require(manifest['control_tag']==kernel_tag,'Trace owner BUILD differs from package')
         expected=fingerprint(manifest['control_tag'],manifest['standalone_charge_control_tag'])
-    # The retention page is outside the XNU direct map. The loader's
-    # manifest describes its writes and does not grant XNU a read mapping.
+    if package is not None:
+        import importlib.util
+        spec=importlib.util.spec_from_file_location('charge_trace_memory',Path(__file__).with_name('live-memory.py'))
+        memory=importlib.util.module_from_spec(spec);spec.loader.exec_module(memory)
+        symbols=memory.Symbols(Path(package)/'mach_kernel')
+        require(symbols.tag==kernel_tag,'Actual symbol kernel differs from owner BUILD')
+        symbol='_i9100_previous_charge_usb_diag'
+        if symbol in symbols.values:
+            if kernel is None:kernel=memory.Kernel(session,symbols)
+            raw=kernel.read(symbols[symbol],272)
+            (target/'boot-copy.bin').write_bytes(raw)
+            require(len(raw)==272,'Partial boot-time charger trace copy')
+            version,done,mapped,stable=struct.unpack_from('<4I',raw)
+            require((version,done)==(1,1) and mapped<=1 and stable<=3 and (mapped or not stable),
+                    'Unknown/incomplete boot trace publication')
+            records={}
+            for n,name in enumerate(('live','fault')):
+                original=raw[16+n*128:16+(n+1)*128]
+                (target/(name+'.bin')).write_bytes(original)
+                try:
+                    row=decode(original,expected)
+                    require(bool(stable&(1<<n)),'Boot copy was not stable')
+                    row['stable_boot_copy']=True
+                    records[name]=row
+                except ValueError as error:
+                    records[name]=dict(valid=False,error=str(error),
+                        raw_sha256=hashlib.sha256(original).hexdigest())
+            result=dict(time=datetime.now(timezone.utc).isoformat(),kernel_tag=kernel_tag,
+                source_fingerprint=expected,available=bool(mapped),stable_mask=stable,records=records,
+                limit='One retained boot-time copy, possibly an older charger source; not current charging or live USB evidence')
+            (target/'result.json').write_text(json.dumps(result,indent=2)+'\n',encoding='utf8')
+            return result
+    # Legacy kernels have no safe export. Their package metadata alone does
+    # not grant a physical read of the excluded page.
     result=dict(time=datetime.now(timezone.utc).isoformat(),kernel_tag=kernel_tag,
                 source_fingerprint=expected,available=False,records={},
                 reason='This kernel cannot export the retained USB trace page')

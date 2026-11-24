@@ -207,7 +207,7 @@ def serve(a):
                         elif action=='charge':result['charge']=b.module('owner_charge','inspect-charge-health.py').capture(kernel,symbols,target)
                         elif action=='charge-usb':
                             package=a.kernel.resolve().parent if (a.kernel.resolve().parent/'manifest.json').is_file() else None
-                            result['charge_usb']=b.module('owner_charge_usb','inspect-charge-usb.py').capture(session,target/'usb-traces',symbols.tag,package)
+                            result['charge_usb']=b.module('owner_charge_usb','inspect-charge-usb.py').capture(session,target/'usb-traces',symbols.tag,package,kernel)
                         elif action=='density':result['density']=b.module('owner_density','inspect-ui-density.py').capture(session,kernel,symbols,layout,target,record)
                         elif action=='diagnostics':
                             names=b.observations.ABORT_SYMBOLS|{key for key in symbols.values if key.endswith('leo_graphics_state')}
