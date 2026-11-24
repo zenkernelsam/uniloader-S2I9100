@@ -100,6 +100,40 @@ int i9100_power_muic_write(void *hw,unsigned reg,uint8_t value)
 int i9100_power_fuel_read(void *hw,unsigned reg,uint16_t *value)
 {uint8_t data[2];if(!value || !transfer(hw,1,0x36,reg,data,2,0))return 0;*value=data[0]|((uint16_t)data[1]<<8);return 1;}
 volatile uint32_t i9100_rtc_read_diag[12]={2};
+/* One repair attempt per boot, only for the captured invalid power-loss
+ * state. This does not set wall time or restart the cell's charge period.
+ * Fields: schema, attempted, stage, original control, target control,
+ * readback control; remaining words reserved. */
+volatile uint32_t i9100_rtc_reset_init_diag[12]={1};
+static int rtc_reset_state(const uint8_t data[7],unsigned control)
+{
+ return (control&3U)==0U && data[0]<60U && data[1]<60U &&
+  data[2]==0U && data[3]==1U && data[4]==1U && data[5]==0U && data[6]==1U;
+}
+static void rtc_init_reset_state(struct i9100_power_hw *hw,unsigned control,
+ const uint8_t first[7],const uint8_t last[7])
+{
+ if(i9100_rtc_reset_init_diag[1] || !rtc_reset_state(first,control) ||
+    !rtc_reset_state(last,control) || memcmp(first,last,7))return;
+ i9100_rtc_reset_init_diag[1]=1;i9100_rtc_reset_init_diag[2]=1;
+ i9100_rtc_reset_init_diag[3]=control;
+ uint8_t pair[2]={3U,(uint8_t)((control&~3U)|2U)},update=1U,again=0;
+ i9100_rtc_reset_init_diag[4]=pair[1];
+ /* Samsung max8997_rtc_init_reg: CONTROLM/CONTROL then UPDATE1, with
+  * minimum 16ms settle. Preserve unrelated CONTROL bits. Never touch
+  * time/date, ALARM, WTSR/SMPL, fuel gauge or charger registers here. */
+ if(!transfer(hw,0,0x06U,0x02U,pair,2,1))return;
+ i9100_rtc_reset_init_diag[2]=2;
+ if(!transfer(hw,0,0x06U,0x04U,&update,1,1))return;
+ i9100_rtc_reset_init_diag[2]=3;
+ hw->delay_us(hw->cookie,20000U);
+ if(!transfer(hw,0,0x06U,0x03U,&again,1,0))return;
+ i9100_rtc_reset_init_diag[5]=again;
+ if(again!=pair[1]){i9100_rtc_reset_init_diag[2]=5;return;}
+ i9100_rtc_reset_init_diag[2]=4;
+ /* Do not turn the triggering failed observation into success. A later
+  * complete time read must validate the calendar and clock progression. */
+}
 static uint32_t rtc_bytes(const uint8_t *data,unsigned count)
 {
  uint32_t result=0;for(unsigned n=0;n<count;n++)result|=(uint32_t)data[n]<<(n*8U);
@@ -122,7 +156,10 @@ int i9100_power_rtc_snapshot(void *hw,uint64_t *value,struct i9100_rtc_read *raw
  if(!transfer(hw,0,0x06,0x03,&again,1,0))goto done;
  observation.read_mask|=8U;observation.status=6;
  if(control!=again)goto done;
- observation.status=7;if(!i9100_rtc_decode(first,control,&a))goto done;
+ observation.status=7;
+ if(!i9100_rtc_decode(first,control,&a)){
+  rtc_init_reset_state(hw,control,first,last);goto done;
+ }
  observation.status=8;if(!i9100_rtc_decode(last,control,&b))goto done;
  observation.status=9;if(b<a || b-a>1U)goto done;
  *value=b;observation.status=1;observation.seconds_low=(uint32_t)b;

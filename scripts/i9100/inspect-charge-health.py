@@ -333,6 +333,16 @@ def capture(kernel,symbols,out):
         value['raw_format']=('BCD24' if value['controls']&3==3 else 'binary24' if value['controls']&3==2 else 'binary12' if value['controls']&3==0 else 'unsupported')
         value['limit']='Raw read transaction only; zero/failed RTC is not a proven clock or a fresh charging deadline'
         result['rtc_read']=value
+    if '_i9100_rtc_reset_init_diag' in symbols.values:
+        at=symbols['_i9100_rtc_reset_init_diag']
+        raw_init=kernel.read(at,48)
+        (out/'rtc-reset-init.bin').write_bytes(raw_init)
+        w=struct.unpack('<12I',raw_init)
+        if w[0]!=1 or w[1]>1 or w[2]>5 or any(w[6:]):
+            raise ValueError('Unknown RTC reset initialization record')
+        result['rtc_reset_initialization']=dict(version=w[0],attempted=bool(w[1]),stage=w[2],
+            old_control=w[3],target_control=w[4],readback_control=w[5],
+            limit='One invalid reset-state mode repair; later RTC read/progression owns validity')
     if '_i9100_charge_adopt_diag' in symbols.values:
         adopt_address=symbols['_i9100_charge_adopt_diag']
         adopt_version=kernel.u32(adopt_address)
