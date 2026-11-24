@@ -65,7 +65,8 @@ def validate(task):
         ms=task.get('ms',200 if action=='home' else 300 if action=='tap' else 800)
         if type(ms) is not int or not 80<=ms<=1500:raise ValueError('Input duration outside bounded range')
     elif 'xy' in task or 'ms' in task:raise ValueError('Coordinates/duration require input')
-    if task.get('process','Setup') not in ('Setup','SpringBoard','backboardd'):raise ValueError('Only original UI owners supported')
+    processes=('Setup','SpringBoard','backboardd','MobileNotes') if action=='app' else ('Setup','SpringBoard','backboardd')
+    if task.get('process','Setup') not in processes:raise ValueError('Only original UI owners supported')
     if type(task.get('thread_limit',1)) is not int or not 1<=task.get('thread_limit',1)<=12:raise ValueError('Thread limit outside scope')
     return task
 
