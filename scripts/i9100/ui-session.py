@@ -215,7 +215,11 @@ def serve(a):
                             with (target/'decoder-stdout.txt').open('x',encoding='utf-8') as saved_stdout,redirect_stdout(saved_stdout):
                                 result['diagnostics']=b.observations.capture_ui_observations(kernel,b.observations.ObservationSymbols(symbols,names),target)
                         elif action=='setup':result['setup']=b.module('owner_setup','inspect-setup-controller.py').capture(session,kernel,symbols,main,layout,target)
-                        elif action=='app':result['app']=b.module('owner_app','inspect-ui-app.py').capture(session,kernel,symbols,task.get('process','Setup'),layout,target,flags_only=True,geometry=True)
+                        elif action=='app':
+                            if task.get('process')=='MobileNotes':
+                                result['notes_layout']=b.module('owner_notes','inspect-notes-layout.py').capture(session,kernel,symbols,layout,target)
+                                result['app']=result['notes_layout']['application']
+                            else:result['app']=b.module('owner_app','inspect-ui-app.py').capture(session,kernel,symbols,task.get('process','Setup'),layout,target,flags_only=True,geometry=True)
                         elif action=='stacks':result['stack']=b.stack.capture_process(session,kernel,task.get('process','Setup'),target,b.m,True,task.get('thread_limit',1),True)
                         elif action=='preferences':
                             inspector=b.module('owner_preferences','inspect-preferences-controller.py')

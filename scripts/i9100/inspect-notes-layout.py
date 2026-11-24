@@ -1,0 +1,128 @@
+#!/usr/bin/env python3
+"""Bounded original Notes object graph on an existing verified serial owner."""
+import importlib.util,json,math,re,struct
+from pathlib import Path
+HERE=Path(__file__).resolve().parent
+def module(name,file):
+ spec=importlib.util.spec_from_file_location(name,HERE/file)
+ value=importlib.util.module_from_spec(spec);spec.loader.exec_module(value);return value
+app=module('notes_application','inspect-ui-app.py')
+b=app.b
+
+def capture(session,kernel,symbols,layout,out):
+ """No opener, writes, ObjC invocation or retry; malformed graph stops."""
+ target=out/'application';target.mkdir()
+ state=app.capture(session,kernel,symbols,'MobileNotes',layout,target,flags_only=True,geometry=True)
+ original=module('notes_original','objc-image.py').MachImage(
+  b.o.ROOT/'research/ios6-app-display-code-20261123/MobileNotes','c3520e7c487336219b0c78ced268185d')
+ task=int(state['task'],16);mapva=int(state['map'],16);user=kernel.user_pmap(int(state['pmap'],16))
+ info=struct.unpack('<21I',user.read(struct.unpack('<I',kernel.read(task+0x210,4))[0],84))
+ mainbase=struct.unpack('<I',user.read(info[2],4))[0]
+ header=user.read(mainbase,28)
+ count,bytes_=struct.unpack_from('<2I',header,16)
+ b.o.require(header[:8]==bytes.fromhex('cefaedfe0c000000') and count<=128 and bytes_<=16384,'Unknown Notes Mach-O')
+ header=user.read(mainbase,28+bytes_);pos=28;uuid=None
+ for _ in range(count):
+  command,size=struct.unpack_from('<2I',header,pos)
+  b.o.require(size>=8 and pos+size<=len(header),'Notes load commands outside header')
+  if command==27:uuid=header[pos+8:pos+24].hex()
+  pos+=size
+ b.o.require(uuid==original.uuid,'Live Notes UUID differs')
+ main_slide=mainbase-original.base;cache_slide=int(state['slide'],16)
+ pages={};classes={};objects={};pending=[int(state['application'],16)];seen=set()
+ result=dict(tag=symbols.tag,pid=state['pid'],task=state['task'],uuid=uuid,
+  main_slide=hex(main_slide),cache_slide=hex(cache_slide),application=state,
+  classes=classes,objects=objects,identity_stable=False,
+  limit='Sequential read-only bounded graph and raw layer doubles; no setters or atomic UI claim')
+ def save():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+ def read(address,size):
+  b.o.require(4096<=address<address+size<=0x40000000 and 0<size<=4096,'Bounded user object required')
+  raw=bytearray()
+  while size:
+   page=address&~4095;offset=address&4095;n=min(size,4096-offset)
+   if page not in pages:
+    b.o.require(len(pages)<160,'Notes page budget exhausted')
+    pages[page]=user.read(page,4096);(out/f'page-{page:08x}.bin').write_bytes(pages[page])
+   raw.extend(pages[page][offset:offset+n]);address+=n;size-=n
+  return bytes(raw)
+ def word(address):return struct.unpack('<I',read(address,4))[0]
+ with module('notes_strings','inspect-ui-hierarchy.py').OriginalStrings() as cache:
+  def text(address):
+   try:
+    if address<0x30000000:return original.string(address-main_slide,192)
+    return cache.string(address-cache_slide)
+   except ValueError:return read(address,min(192,4096-(address&4095))).split(b'\0')[0].decode('utf8','replace')
+  def classinfo(address):
+   key=hex(address)
+   if key in classes:return classes[key]
+   b.o.require(len(classes)<48,'Notes class budget exhausted')
+   data=word(address+16)&~3;ro=word(data+8) if word(data)&0x80000000 else data
+   h=struct.unpack('<10I',read(ro,40))
+   b.o.require(4<=h[2]<=4096,'Unbounded class instance')
+   fields=[]
+   if h[7]:
+    step,n=struct.unpack('<2I',read(h[7],8));b.o.require(step==20 and n<=128,'Unknown Notes ivar list')
+    raw=read(h[7]+8,n*20) if n else b''
+    for i in range(n):
+     off,name,types,alignment,size=struct.unpack_from('<5I',raw,i*20)
+     if off:fields.append(dict(name=text(name),type=text(types),offset=word(off),size=size))
+   c=dict(address=key,name=text(h[4]),size=h[2],superclass=word(address+4),fields=fields)
+   classes[key]=c;return c
+  def array(address):
+   c=classinfo(word(address))
+   if c['name'] not in ('__NSArrayI','__NSArrayM'):return None
+   h=read(address,24);count=struct.unpack_from('<I',h,4)[0]
+   b.o.require(count<=24,'Notes array bound exceeded')
+   if c['name']=='__NSArrayI':
+    values=list(struct.unpack('<'+'I'*count,read(address+8,count*4))) if count else []
+   elif c['name']=='__NSArrayM':
+    capacity,offset=struct.unpack_from('<2I',h,8);capacity>>=2;offset>>=2
+    pointer=struct.unpack_from('<I',h,20)[0]
+    b.o.require(count<=capacity<=64 and (not count or offset<capacity),'Unknown Notes array geometry')
+    raw=read(pointer,capacity*4) if capacity else b''
+    values=[struct.unpack_from('<I',raw,((offset+i)%capacity)*4)[0] for i in range(count)]
+   else:return None
+   return values
+  while pending:
+   address=pending.pop(0)
+   if not address or address in seen:continue
+   b.o.require(len(seen)<24,'Notes object budget exhausted');seen.add(address)
+   c=classinfo(word(address));raw=read(address,c['size']);(out/f'object-{address:08x}.bin').write_bytes(raw)
+   fields={};chain=[];cur=c
+   for _ in range(16):
+    chain.append(cur['name'])
+    for f in cur['fields']:
+     at,size=f['offset'],f['size']
+     if 0<size<=64 and at+size<=len(raw):
+      value=raw[at:at+size];fields[f['name']]=dict(f,hex=value.hex(),value=int.from_bytes(value,'little') if size<=4 else None)
+    if not cur['superclass']:break
+    cur=classinfo(cur['superclass'])
+   else:raise ValueError('Notes superclass cycle/depth')
+   obj=dict(address=hex(address),class_name=c['name'],chain=chain,fields=fields)
+   objects[hex(address)]=obj
+   if 'UIView' in chain and '_layer' in fields:
+    layer=fields['_layer']['value']
+    if layer:
+     layer_raw=read(layer,32);internal=struct.unpack_from('<I',layer_raw,12)[0]
+     if internal:
+      native=read(internal,128);(out/f'layer-{internal:08x}.bin').write_bytes(native)
+      pos=struct.unpack_from('<2d',native,32);bounds=struct.unpack_from('<4d',native,48)
+      b.o.require(all(math.isfinite(x) and abs(x)<=1e7 for x in (*pos,*bounds)),'Nonfinite layer geometry')
+      obj['layer']=dict(address=hex(layer),internal=hex(internal),
+       parent=hex(struct.unpack_from('<I',native,8)[0]),position=pos,bounds=bounds,
+       raw_sha256=__import__('hashlib').sha256(native).hexdigest())
+   for name,f in fields.items():
+    pointer=f['value']
+    if f['size']!=4 or not f['type'].startswith('@') or not pointer:continue
+    if name not in ('_delegate','_window','_navigationController','_navController','_rootViewController',
+      '_view','_navigationBar','_toolbar','_tableView','_contentView','_navigationTransitionView',
+      '_transitionView','_viewControllers','_childViewControllers','_subviewCache','_noteListController',
+      '_listController','_rootController','_controller'):continue
+    b.o.require(4096<=pointer<=0x3fffffff and not pointer&3,'Invalid Notes child pointer')
+    values=array(pointer)
+    if values is not None:obj.setdefault('arrays',{})[name]=[hex(x) for x in values];pending.extend(values)
+    else:pending.append(pointer)
+   save()
+ _,after=session.command('ports MobileNotes');(out/'ports-after.txt').write_bytes(after)
+ b.o.require(app.identity(after)==(state['pid'],task) and kernel.u32(task+0x18)==mapva,'Notes identity changed')
+ result['identity_stable']=True;save();return result
