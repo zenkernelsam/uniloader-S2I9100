@@ -39,6 +39,7 @@ parser.add_argument('--charge-art',type=Path,help='Local iOS6 sprite pack for th
 parser.add_argument('--reboot-download-fallback', action='store_true')
 parser.add_argument('--tcc-development', action='store_true')
 parser.add_argument('--mdns-development', action='store_true')
+parser.add_argument('--assets-development', action='store_true')
 parser.add_argument('--panic-recovery', action=argparse.BooleanOptionalAction, default=True,
                     help='Retain panic logs and return to Download after 180s')
 parser.add_argument('--panic-test', action='store_true')
@@ -154,6 +155,7 @@ subprocess.run([sys.executable, repo / 'scripts/i9100/package-oneshot.py', '--ke
                 *(['--reboot-download-fallback'] if args.reboot_download_fallback else []),
                 *(['--tcc-development'] if args.tcc_development else []),
                 *(['--mdns-development'] if args.mdns_development else []),
+                *(['--assets-development'] if args.assets_development else []),
                 *(['--panic-recovery'] if args.panic_recovery else []),
                 *(['--panic-test'] if args.panic_test else []),
                 *(['--home-test'] if args.home_test else []),

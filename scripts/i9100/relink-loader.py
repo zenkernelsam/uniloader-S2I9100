@@ -57,6 +57,7 @@ def main():
     parser.add_argument('--reboot-download-fallback', action='store_true')
     parser.add_argument('--tcc-development', action='store_true')
     parser.add_argument('--mdns-development', action='store_true')
+    parser.add_argument('--assets-development', action='store_true')
     parser.add_argument('--panic-recovery', action='store_true')
     parser.add_argument('--panic-test', action='store_true')
     parser.add_argument('--home-test', action='store_true')
@@ -148,6 +149,8 @@ def main():
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
         parser.error('--mdns-development requires --control')
+    if args.assets_development and (not args.control or not args.xpc_diag or not args.ios6_hid):
+        parser.error('--assets-development requires control, xpc diagnostics and iOS6')
     if args.panic_recovery and not args.control:
         parser.error('--panic-recovery requires --control')
     if args.panic_test and not args.panic_recovery:
@@ -260,6 +263,8 @@ def main():
                 command.append('-DI9100_TCC_DEVELOPMENT_BUILD=1')
             if args.mdns_development:
                 command.append('-DI9100_MDNS_DEVELOPMENT_BUILD=1')
+            if args.assets_development:
+                command.append('-DI9100_ASSETS_DEVELOPMENT_BUILD=1')
             if args.panic_recovery:
                 command.append('-DI9100_PANIC_RECOVERY_BUILD=1')
             if args.panic_test:

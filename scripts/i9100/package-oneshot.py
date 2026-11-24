@@ -66,6 +66,8 @@ def main():
                         help='Explicit unconfined tccd initialization when no Sandbox policy exists')
     parser.add_argument('--mdns-development', action='store_true',
                         help='Explicit unconfined MDNS initialization when no Sandbox policy exists')
+    parser.add_argument('--assets-development', action='store_true',
+                        help='Explicit assetsd PhotoData write query compatibility without a Sandbox provider')
     parser.add_argument('--panic-recovery', action='store_true',
                         help='Retain panic log over USB then reset to Download after 180 seconds')
     parser.add_argument('--panic-test', action='store_true',
@@ -149,6 +151,8 @@ def main():
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
         parser.error('--mdns-development requires --control')
+    if args.assets_development and (not args.control or not args.xpc_diag or not args.ios6_hid):
+        parser.error('--assets-development requires control, xpc diagnostics and iOS6')
     if args.panic_recovery and not args.control:
         parser.error('--panic-recovery requires --control')
     if args.panic_test and not args.panic_recovery:
@@ -228,6 +232,8 @@ def main():
         raise RuntimeError('Kernel lacks the explicit tccd development capability')
     if args.mdns_development and b'i9100mdnsdev\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit MDNS development capability')
+    if args.assets_development and b'i9100assetsdev\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit assetsd development capability')
     if args.panic_recovery and b'i9100panicrecovery\0' not in raw_data:
         raise RuntimeError('Kernel lacks the panic-to-Download capability')
     if args.home_test and b'i9100hometest\0' not in raw_data:
@@ -299,6 +305,7 @@ def main():
         *(['--reboot-download-fallback'] if args.reboot_download_fallback else []),
         *(['--tcc-development'] if args.tcc_development else []),
         *(['--mdns-development'] if args.mdns_development else []),
+        *(['--assets-development'] if args.assets_development else []),
         *(['--panic-recovery'] if args.panic_recovery else []),
         *(['--panic-test'] if args.panic_test else []),
         *(['--home-test'] if args.home_test else []),
@@ -338,6 +345,7 @@ def main():
         assert b'i9100tccdev=1' in data
     if args.mdns_development:
         assert b'i9100mdnsdev=1' in data
+    assert (b'i9100assetsdev=1' in data)==args.assets_development
     if args.panic_recovery:
         assert b'i9100panicrecovery=1' in data
     if args.panic_test:
@@ -467,6 +475,7 @@ def main():
         'reboot_download_fallback': args.reboot_download_fallback,
         'tcc_development_unconfined': args.tcc_development,
         'mdns_development_unconfined': args.mdns_development,
+        'assets_development_photodata_query': args.assets_development,
         'panic_recovery_seconds': 180 if args.panic_recovery else None,
         'panic_test_command': args.panic_test,
         'home_test_command': args.home_test,
