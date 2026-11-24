@@ -304,12 +304,20 @@ static uint64_t charge_trace_at;
 static unsigned charge_trace_sequence,charge_fault_saved;
 static unsigned charge_recovery_used;
 static uint32_t charge_fault_words[32];
+static void charge_ep0_indone(uint32_t bits);
 static void charge_ep0_new_setup(void)
 {
  /* A new SETUP aborts the previous control-IN request. The working kernel
   * clears those old completion/timeout bits before decoding the new reply.
   * Keep this correction scoped to the independent charger identity. */
  if(!charge_identity)return;
+ /* RX is dispatched before IN interrupts. A subsequent SETUP may arrive
+  * after the previous DTR status really completed but before its XFRC was
+  * serviced. Commit only that owned status before cancelling the old
+  * transfer; otherwise a following GET_LINE_CODING erases the opener.
+  * No completion bit means cancellation; faults still outrank XFRC. */
+ if(charge_ep0_state==CE0_SIN && charge_ep0_inflight && charge_session.pending_dtr)
+  charge_ep0_indone(DIEPINT(0));
  USB_DIEPINT_ACK(0,0x3ffU);
  ep0_req=REQ_NONE;ep0_ptr=0;ep0_plen=0;
  charge_ep0_state=CE0_WAIT;charge_ep0_inflight=charge_ep0_need_zlp=0;

@@ -63,6 +63,29 @@ static void setup(unsigned rt,unsigned rq,unsigned value){setup_pending(rt,rq,va
  if(charge_identity && charge_ep0_state==CE0_SIN)charge_ep0_indone(DXEPINT_XFERCOMPL);
  if(charge_identity)charge_open_ready();}
 int main(void){
+ /* Dispatch the prior real DTR status before the next non-DTR SETUP.
+    No XFRC cancels it, errors prevent opening, and a new DTR0 wins. */
+ for(unsigned variant=0;variant<7;variant++){
+  reset();host_open=charge_session.opened=charge_session.had_open=0;
+  setup_pending(0x21,0x22,1);
+  unsigned bits[7]={DXEPINT_XFERCOMPL,0,DXEPINT_XFERCOMPL|DXEPINT_TIMEOUT,
+   DXEPINT_XFERCOMPL|DXEPINT_AHBERR,DXEPINT_XFERCOMPL|DXEPINT_EPDISBLD,
+   DXEPINT_XFERCOMPL,DXEPINT_XFERCOMPL};
+  DIEPINT(0)=bits[variant];memset(receive_fifo,0,sizeof(receive_fifo));
+  uint8_t *wire=(uint8_t*)receive_fifo;
+  if(variant==5){wire[0]=0x21;wire[1]=0x22;}
+  else if(variant==6){wire[0]=0x00;wire[1]=0x09;}
+  else{wire[0]=0xa1;wire[1]=0x21;wire[6]=7;}
+  fifo_index=0;GRXSTSP=(8U<<4)|(PKTSTS_SETUPRX<<17);
+  GINTSTS=GINTSTS_RXFLVL|GINTSTS_IEPINT;DAINT=1;usbcdc_poll();
+  assert((host_open!=0)==(variant==0) && charge_session.opened==(variant==0));
+  assert(charge_session.had_open==(variant==0 || variant>=5));
+  assert((charge_session.fault!=0)==(variant>=2 && variant<=4));
+  assert(charge_ep0_inflight && !DIEPINT(0));
+  /* The following control-IN owns a new completion. Its uncompleted
+     FIFO/arm must not be counted as done by the old W1C bit. */
+  assert(charge_ep0_state==(variant>=5?CE0_SIN:CE0_DIN));
+ }
  /* Polling may see endpoint completion after the earlier summary read.
   * Real EP0 XFRC releases DTR; a fault+XFRC never opens it. */
  reset();host_open=charge_session.opened=0;
