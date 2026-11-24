@@ -72,7 +72,7 @@ def capture(session,kernel,symbols,layout,out):
   raw=kernel.read(symbols['_i9100_notes_background_diag'],80)
   (out/'background-installation.bin').write_bytes(raw)
   w=struct.unpack('<20I',raw)
-  b.o.require(w[0]==1 and w[1]<=3,'Unknown Notes background installation schema')
+  b.o.require(w[0] in (1,2) and w[1]<=3,'Unknown Notes background installation schema')
   result['background_installation']=dict(zip(
    ('version','state','pid','task','idversion','header','cache_slide','site','error_stage',
     'kernel_error','trampoline','installed','rollback_error'),w[:13]))
@@ -83,6 +83,15 @@ def capture(session,kernel,symbols,layout,out):
    (out/'background-site.bin').write_bytes(branch);(out/'background-code.bin').write_bytes(code)
    b.o.require(struct.unpack('<2I',branch)==(0xf002f8df,w[10]+1),'Actual Notes drawing branch differs')
    result['background_installation']['branch_verified']=True
+   if w[0]==2:
+    b.o.require(w[15]==1 and w[13]==0x32f85e94+cache_slide and w[14]==w[10]+64,
+                'Notes artwork installation differs')
+    art_branch=user.read(w[13],8);art_code=user.read(w[14],104)
+    (out/'artwork-site.bin').write_bytes(art_branch);(out/'artwork-code.bin').write_bytes(art_code)
+    b.o.require(struct.unpack('<2I',art_branch)==(0xf000f8df,w[14]+1),
+                'Actual Notes artwork branch differs')
+    result['background_installation'].update(artwork_site=hex(w[13]),
+        artwork_trampoline=hex(w[14]),artwork_verified=True)
  def save():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
  def read(address,size):
   b.o.require(4096<=address<address+size<=0x40000000 and 0<size<=4096,'Bounded user object required')
