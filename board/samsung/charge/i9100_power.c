@@ -111,10 +111,12 @@ int i9100_power_poll(struct i9100_power_state *s)
  else if(temp>=50 && temp<=400)s->thermal_block=0;
  if(s->thermal_block){s->reason=I9100_POWER_TEMPERATURE;goto stop;}
  /* U1 vendor resumes after a full stop when voltage falls below its
-  * 4.13/4.15V recharge threshold. Use the stricter 4.13V plus SOC<=95
-  * and two valid cool samples; do not clear an expired safety timeout. */
+  * 4.13/4.15V recharge threshold. Use the stricter 4.13V and two valid
+  * cool samples. The gauge can retain SOC100 while voltage falls under
+  * load; an extra SOC gate would prevent the vendor's recharge path.
+  * Do not clear an expired safety timeout. */
  unsigned resume_full=0;
- if(s->full && !s->timeout && s->millivolts<4130 && s->percent<=95 && temp>=50 && temp<=400){
+ if(s->full && !s->timeout && s->millivolts<4130 && temp>=50 && temp<=400){
   if(++s->recharge_low_count>=2){
    s->full=0;s->recharging=1;s->recharge_low_count=0;
    s->charge_start=s->charge_refresh=0;resume_full=1;
