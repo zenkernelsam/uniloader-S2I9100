@@ -34,6 +34,55 @@ def capture(session,kernel,symbols,layout,out):
   main_slide=hex(main_slide),cache_slide=hex(cache_slide),application=state,
   classes=classes,objects=objects,identity_stable=False,
   limit='Sequential read-only bounded graph and raw layer doubles; no setters or atomic UI claim')
+ # Original UIImageTableArtwork.sharedInstance reads the singleton at
+ # 3981f510+12. The superclass fields are verified from the matching cache.
+ getter=user.read(0x32f4db9c+cache_slide,14)
+ b.o.require(getter==bytes.fromhex('41f66810c0f28d607844c0687047'),
+             'Original artwork singleton getter differs')
+ artwork_pointer=struct.unpack('<I',user.read(0x3981f51c+cache_slide,4))[0]
+ if artwork_pointer:
+  artwork=user.read(artwork_pointer,64)
+  (out/'shared-artwork.bin').write_bytes(artwork)
+  b.o.require(struct.unpack_from('<I',artwork)[0]==0x397e88b4+cache_slide,
+              'Original UIImageTableArtwork instance differs')
+  result['shared_artwork']=dict(address=hex(artwork_pointer),
+   images=hex(struct.unpack_from('<I',artwork,48)[0]),
+   files=hex(struct.unpack_from('<I',artwork,52)[0]),
+   preferred_scale=struct.unpack_from('<i',artwork,56)[0],
+   preferred_device=struct.unpack_from('<i',artwork,60)[0],
+   high_resolution_flag=user.read(0x3981f500+cache_slide,1)[0],
+   limit='Read-only loader preference; does not prove a specific image loaded')
+  files=struct.unpack_from('<I',artwork,52)[0]
+  if files:
+   slots=user.read(files,16);(out/'shared-artwork-files.bin').write_bytes(slots)
+   entries=[]
+   for pointer in struct.unpack('<4I',slots):
+    if not pointer:break
+    raw_file=user.read(pointer,20)
+    (out/f'artwork-file-{pointer:08x}.bin').write_bytes(raw_file)
+    isa,scale,device,data,length=struct.unpack('<5I',raw_file)
+    b.o.require(isa==0x397eeb4c+cache_slide and length<=64*1024*1024,
+                'Original artwork file metadata differs')
+    entries.append(dict(address=hex(pointer),scale_index=scale,device=device,
+       data=hex(data),length=length))
+   else:raise ValueError('Artwork file list exceeds four-slot diagnostic bound')
+   result['shared_artwork']['file_entries']=entries
+ else:result['shared_artwork']=dict(address=None,initialized=False)
+ if '_i9100_notes_background_diag' in symbols.values:
+  raw=kernel.read(symbols['_i9100_notes_background_diag'],80)
+  (out/'background-installation.bin').write_bytes(raw)
+  w=struct.unpack('<20I',raw)
+  b.o.require(w[0]==1 and w[1]<=3,'Unknown Notes background installation schema')
+  result['background_installation']=dict(zip(
+   ('version','state','pid','task','idversion','header','cache_slide','site','error_stage',
+    'kernel_error','trampoline','installed','rollback_error'),w[:13]))
+  if w[1]==2:
+   b.o.require(w[2]==state['pid'] and w[3]==task and w[5]==mainbase and w[11]==1,
+               'Installed Notes background belongs to another process')
+   branch=user.read(w[7],8);code=user.read(w[10],64)
+   (out/'background-site.bin').write_bytes(branch);(out/'background-code.bin').write_bytes(code)
+   b.o.require(struct.unpack('<2I',branch)==(0xf002f8df,w[10]+1),'Actual Notes drawing branch differs')
+   result['background_installation']['branch_verified']=True
  def save():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
  def read(address,size):
   b.o.require(4096<=address<address+size<=0x40000000 and 0<size<=4096,'Bounded user object required')
@@ -86,7 +135,7 @@ def capture(session,kernel,symbols,layout,out):
   while pending:
    address=pending.pop(0)
    if not address or address in seen:continue
-   b.o.require(len(seen)<24,'Notes object budget exhausted');seen.add(address)
+   b.o.require(len(seen)<40,'Notes object budget exhausted');seen.add(address)
    c=classinfo(word(address));raw=read(address,c['size']);(out/f'object-{address:08x}.bin').write_bytes(raw)
    fields={};chain=[];cur=c
    for _ in range(16):
@@ -117,7 +166,9 @@ def capture(session,kernel,symbols,layout,out):
     if name not in ('_delegate','_window','_navigationController','_navController','_rootViewController',
       '_view','_navigationBar','_toolbar','_tableView','_contentView','_navigationTransitionView',
       '_transitionView','_viewControllers','_childViewControllers','_subviewCache','_noteListController',
-      '_listController','_rootController','_controller'):continue
+      '_listController','_rootController','_controller','_addButton','_cancelButton',
+      '_navigationItem','_leftViews','_rightViews','_titleView','_customView',
+      '_leftBarButtonItem','_rightBarButtonItem','_leftBarButtonItems','_rightBarButtonItems'):continue
     b.o.require(4096<=pointer<=0x3fffffff and not pointer&3,'Invalid Notes child pointer')
     values=array(pointer)
     if values is not None:obj.setdefault('arrays',{})[name]=[hex(x) for x in values];pending.extend(values)
