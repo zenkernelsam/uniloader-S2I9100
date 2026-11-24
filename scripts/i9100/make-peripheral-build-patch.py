@@ -40,7 +40,8 @@ if source.read_bytes() != original_bytes:
     raise RuntimeError("Live builder changed while preparing patch; result discarded")
 patch = repo / "scripts/i9100/peripheral-offline-objects-integration.patch"
 patch.write_text("".join(difflib.unified_diff(original.splitlines(True), modified.splitlines(True),
-                 fromfile="a/scripts/i9100/prepare-automation.py", tofile="b/scripts/i9100/prepare-automation.py")))
+                 fromfile="a/scripts/i9100/prepare-automation.py", tofile="b/scripts/i9100/prepare-automation.py")),
+                 newline="\n")
 manifest = dict(source_sha256=hashlib.sha256(original_bytes).hexdigest(), new_objects=objects,
                 patch_sha256=hashlib.sha256(patch.read_bytes()).hexdigest(),
                 applied=False, hardware_enabled=False,
@@ -49,5 +50,5 @@ manifest = dict(source_sha256=hashlib.sha256(original_bytes).hexdigest(), new_ob
                     integration_patch="xnu-S2I9100/port-tests/i9100_sensor_hid_service_integration.patch",
                     paired_rebuild="iokit/IOS7LeoHIDTouch.cpo",
                     prerequisite="Before opting into sensor service publication, apply its existing IOHIDEventService extension and rebuild this paired object; do not add a second matching class"))
-(repo / "scripts/i9100/peripheral-offline-objects-integration.json").write_text(json.dumps(manifest, indent=2) + "\n")
+(repo / "scripts/i9100/peripheral-offline-objects-integration.json").write_text(json.dumps(manifest, indent=2) + "\n", newline="\n")
 print("PREPARED (not applied)", patch)
