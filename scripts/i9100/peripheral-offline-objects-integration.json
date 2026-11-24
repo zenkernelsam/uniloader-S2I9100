@@ -1,5 +1,5 @@
 {
-  "source_sha256": "d264de77efb96cafeae62f736a7a5054716d3f78a1605ab6eed2134927290507",
+  "source_sha256": "b6ae972d287065e46682669a692cb11dcb6c0eca2afd317b00c4f492c6025f54",
   "new_objects": [
     "iokit/i9100_gpio_broker.o",
     "iokit/i9100_i2c_gpio.o",
@@ -74,6 +74,7 @@
     "iokit/i9100_i2c_gpio_split.o",
     "iokit/i9100_cm3663_bus.o",
     "iokit/i9100_als_poll.o",
+    "iokit/i9100_gpio2_domain.o",
     "iokit/i9100_dma_native.cpo",
     "iokit/i9100_peripheral_native.cpo",
     "iokit/i9100_als_native.cpo",
@@ -119,7 +120,7 @@
     "iokit/i9100_usb_phy_shared_native.cpo",
     "iokit/i9100_cp_session_native.cpo"
   ],
-  "patch_sha256": "0b0887fd45953fbd8a59fb9d40946ed2c67f1cf84436a0ab1ecf27014b711429",
+  "patch_sha256": "6ca32669f8e015610e73e38111bed6a0106e07d979f0413235468b17da1d7e78",
   "applied": false,
   "hardware_enabled": false,
   "prerequisite": "Apply both XNU files.arm patches and regenerate iokit rules/full filelist first",
