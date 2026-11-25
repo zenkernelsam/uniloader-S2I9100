@@ -31,7 +31,7 @@ target=out/'file-backed';target.mkdir()
 with contextlib.redirect_stdout(io.StringIO()):
  decoded=m.capture_ui_observations(Kernel(third),Symbols(),target)
 assert decoded['virtualaudio_events_install']['file_backed']==1
-for n,(offset,value) in enumerate(((0,65),(16,2),(20,6),(16+14*4,17),(16+15*4,2))):
+for n,(offset,value) in enumerate(((0,65),(16,2),(20,7),(16+14*4,17),(16+15*4,2))):
  bad=bytearray(events);struct.pack_into('<I',bad,offset,value);target=out/f'bad-{n}';target.mkdir()
  try:
   with contextlib.redirect_stdout(io.StringIO()):m.capture_ui_observations(Kernel(bad),Symbols(),target)
