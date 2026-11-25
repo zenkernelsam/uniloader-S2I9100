@@ -54,6 +54,7 @@ def main():
     parser.add_argument('--ui-canvas',type=int,choices=(360,),help='Integer 360x600 render canvas expanded to the physical 480x800 panel')
     parser.add_argument('--system-sounds-unavailable',action='store_true',help='Development: only SpringBoard system-sound status APIs return -1500 and playback is muted')
     parser.add_argument('--xpc-diag', action='store_true', help='Retain XPC boundary metadata in kernel RAM')
+    parser.add_argument('--va-file-events',action='store_true',help='Observe original VirtualAudio locks through immutable decoded-file events')
     parser.add_argument('--charge-diag', action='store_true', help='Read fixed charger/gauge registers on the existing Power workloop')
     parser.add_argument('--panel-sleep',action='store_true',help='Qualify real LD9040 state before retained-gamma panel and scanout sleep')
     parser.add_argument('--charge-probe', action='store_true', help='One guarded 1-second charger-disable contrast on the Power owner')
@@ -81,6 +82,8 @@ def main():
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
     args = parser.parse_args()
+    if args.va_file_events and (not args.control or not args.xpc_diag or not args.ios6_hid):
+        parser.error('--va-file-events requires control, XPC diagnostics and iOS6')
     if args.charge_usb_timeout and (not args.standalone_charge or not 120<=args.charge_usb_timeout<=600):
         parser.error('--charge-usb-timeout requires standalone charging and 120..600 seconds')
     emmc_module=None;emmc_manifest=None;emmc_contract=None
@@ -226,6 +229,8 @@ def main():
         raise RuntimeError('Kernel lacks the experimental metric-publication capability')
     if args.system_sounds_unavailable and b'i9100nosound\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit system-sound unavailability capability')
+    if args.va_file_events and b'i9100vafileevents\0' not in raw_data:
+        raise RuntimeError('Kernel lacks immutable VirtualAudio event capability')
     if args.reboot_download_fallback and b'i9100rebootdownload\0' not in raw_data:
         raise RuntimeError('Kernel lacks the i9100 PE reboot recovery capability')
     if args.tcc_development and b'i9100tccdev\0' not in raw_data:
@@ -296,6 +301,7 @@ def main():
         *(['--ui-canvas',str(args.ui_canvas)] if args.ui_canvas else []),
         *(['--system-sounds-unavailable'] if args.system_sounds_unavailable else []),
         *(['--xpc-diag'] if args.xpc_diag else []),
+        *(['--va-file-events'] if args.va_file_events else []),
         *(['--charge-diag'] if args.charge_diag else []),
         *(['--panel-sleep'] if args.panel_sleep else []),
         *(['--charge-probe'] if args.charge_probe else []),
@@ -339,6 +345,7 @@ def main():
         assert b'i9100lsbootstrap=1' in data
     if args.xpc_diag:
         assert b'i9100xpcdiag=1' in data
+    assert (b'i9100vafileevents=1' in data)==args.va_file_events
     if args.reboot_download_fallback:
         assert b'i9100rebootdownload=1' in data
     if args.tcc_development:
@@ -439,6 +446,7 @@ def main():
         'ui_canvas': args.ui_canvas,
         'system_sounds_unavailable': args.system_sounds_unavailable,
         'xpc_diag': args.xpc_diag,
+        'va_file_events': args.va_file_events,
         'charge_diag': args.charge_diag,
         'charge_stop_confirmation': b'_i9100_power_stop_uncertain\0' in raw_data,
         'charge_route_control_version': 1 if b'_i9100_power_muic_route_version\0' in raw_data else None,

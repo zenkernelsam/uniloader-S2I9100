@@ -30,6 +30,7 @@ parser.add_argument('--ui-density-metrics',action='store_true')
 parser.add_argument('--ui-canvas',type=int,choices=(360,))
 parser.add_argument('--system-sounds-unavailable',action='store_true')
 parser.add_argument('--xpc-diag', action='store_true')
+parser.add_argument('--va-file-events',action='store_true')
 parser.add_argument('--charge-diag', action='store_true')
 parser.add_argument('--panel-sleep',action='store_true')
 parser.add_argument('--charge-probe', action='store_true')
@@ -50,6 +51,8 @@ parser.add_argument('--aks-development', action='store_true')
 parser.add_argument('--setup-dev-finish',action='store_true')
 parser.add_argument('--emmc-root-profile',type=Path,help='Explicit reviewed internal-root contract; paired source integrations required')
 args = parser.parse_args()
+if args.va_file_events and (not args.xpc_diag or not args.ios6_hid):
+    parser.error('--va-file-events requires XPC diagnostics and iOS6')
 if args.ls_ui_timeout and not args.xpc_diag:
     parser.error('--ls-ui-timeout requires --xpc-diag')
 if args.audio_property_lock and (not args.xpc_diag or not args.ios6_hid):
@@ -146,6 +149,7 @@ subprocess.run([sys.executable, repo / 'scripts/i9100/package-oneshot.py', '--ke
                 *(['--ui-canvas',str(args.ui_canvas)] if args.ui_canvas else []),
                 *(['--system-sounds-unavailable'] if args.system_sounds_unavailable else []),
                 *(['--xpc-diag'] if args.xpc_diag else []),
+                *(['--va-file-events'] if args.va_file_events else []),
                 *(['--charge-diag'] if args.charge_diag else []),
                 *(['--panel-sleep'] if args.panel_sleep else []),
                 *(['--charge-probe'] if args.charge_probe else []),

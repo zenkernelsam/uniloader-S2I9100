@@ -48,6 +48,7 @@ def main():
     parser.add_argument('--ui-canvas',type=int,choices=(360,))
     parser.add_argument('--system-sounds-unavailable',action='store_true')
     parser.add_argument('--xpc-diag', action='store_true')
+    parser.add_argument('--va-file-events',action='store_true')
     parser.add_argument('--charge-diag', action='store_true')
     parser.add_argument('--panel-sleep',action='store_true')
     parser.add_argument('--charge-probe', action='store_true')
@@ -125,6 +126,8 @@ def main():
         parser.error('--ls-bootstrap requires --control')
     if args.xpc_diag and not args.control:
         parser.error('--xpc-diag requires --control')
+    if args.va_file_events and (not args.control or not args.xpc_diag or not args.ios6_hid):
+        parser.error('--va-file-events requires control, XPC diagnostics and iOS6')
     if args.charge_diag and not args.control:
         parser.error('--charge-diag requires --control')
     if args.panel_sleep and (not args.control or not args.charge_diag):
@@ -249,6 +252,8 @@ def main():
                 command.append('-DI9100_SYSTEM_SOUNDS_UNAVAILABLE_BUILD=1')
             if args.xpc_diag:
                 command.append('-DI9100_XPC_DIAG_BUILD=1')
+            if args.va_file_events:
+                command.append('-DI9100_VA_FILE_EVENTS_BUILD=1')
             if args.charge_diag:
                 command.append('-DI9100_CHARGE_DIAG_BUILD=1')
             if args.panel_sleep:

@@ -7,7 +7,7 @@ here=Path(__file__).resolve().parent
 s=importlib.util.spec_from_file_location('va_checkpoint_boot',here/'capture-boot-snapshot.py')
 b=importlib.util.module_from_spec(s);s.loader.exec_module(b)
 def capture(session,kernel,symbols,out):
- selected={'_i9100_va_map_observation','_i9100_va_events_install','_i9100_va_lock_events'}
+ selected={'_i9100_va_map_observation','_i9100_va_events_install','_i9100_va_lock_events','_i9100_va_file_events_diag'}
  observations=b.observations.capture_ui_observations(kernel,b.observations.ObservationSymbols(symbols,selected),out)
  power={}
  for key in ('valid','percent','mv','connected','charging','temp','reason'):

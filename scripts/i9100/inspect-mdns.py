@@ -502,6 +502,12 @@ def capture_ui_observations(kernel, symbols, out):
         result['virtualaudio_map_observation']=dict(count=count,rows=rows,
             limit='Original UUID-qualified successful mmap header; no claim code was fully loaded or safe to patch')
     key='_i9100_va_events_install'
+    file_key='_i9100_va_file_events_diag'
+    if file_key in symbols.values:
+        raw=kernel.read(symbols[file_key],32);(out/'virtualaudio-file-events-diag.bin').write_bytes(raw)
+        w=struct.unpack('<8I',raw)
+        result['virtualaudio_file_events']=dict(zip(
+            'checks crypto_errors hash_errors first_block_transforms reserved1 reserved2 fourth_block_transforms reserved3'.split(),w))
     if key in symbols.values:
         raw=kernel.read(symbols[key],64);(out/'virtualaudio-events-install.bin').write_bytes(raw)
         w=struct.unpack('<16I',raw)
