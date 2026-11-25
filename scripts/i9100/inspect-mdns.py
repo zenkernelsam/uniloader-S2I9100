@@ -82,6 +82,7 @@ ABORT_SYMBOLS.add('_i9100_audio_owner_diag')
 ABORT_SYMBOLS.add('_i9100_audio_owner_stack')
 ABORT_SYMBOLS.add('_i9100_va_lock_trace')
 ABORT_SYMBOLS.add('_i9100_va_first_stack')
+ABORT_SYMBOLS.update({'_i9100_va_events_install','_i9100_va_lock_events'})
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_diag','_i9100_fig_rpc_capacity'})
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_wait','_i9100_media_semaphore_diag'})
 ABORT_SYMBOLS.add('_i9100_early_process_diag')
@@ -486,6 +487,29 @@ def capture_ui_observations(kernel, symbols, out):
                     raise ValueError('Unknown original VA stack slot')
                 item['raw_hex']=raw[at+32:at+32+item['bytes']].hex()
                 record['native_stacks'].append(item)
+    key='_i9100_va_events_install'
+    if key in symbols.values:
+        raw=kernel.read(symbols[key],64);(out/'virtualaudio-events-install.bin').write_bytes(raw)
+        w=struct.unpack('<16I',raw)
+        if w[0]!=1 or w[1] not in (0,1,2,3):raise ValueError('Unknown VA event installation')
+        result['virtualaudio_events_install']=dict(zip(
+            'version state pid task idversion image reason vm_error code installed restore_error touched reserved0 reserved1 reserved2 reserved3'.split(),w))
+    key='_i9100_va_lock_events'
+    if key in symbols.values:
+        raw=kernel.read(symbols[key],(4+64*64)*4);(out/'virtualaudio-lock-events.bin').write_bytes(raw)
+        count=struct.unpack_from('<I',raw)[0]
+        if count>64:raise ValueError('Unbounded VA event count')
+        rows=[]
+        for n in range(count):
+            w=struct.unpack_from('<64I',raw,(4+n*64)*4)
+            if w[0]!=n+1 or w[1] not in (1,2) or w[14]>16 or w[15]!=1:
+                raise ValueError('Unknown VA lock event')
+            fields='sequence phase pid task thread sp object result pthread cpp_owner owner_low owner_high fp lr frames version'.split()
+            row=dict(zip(fields,w[:16]))
+            row['frame_chain']=[dict(zip(('fp','previous','lr'),w[16+i*3:19+i*3])) for i in range(w[14])]
+            rows.append(row)
+        result['virtualaudio_lock_events']=dict(count=count,rows=rows,
+            limit='Exact base Lock success before owner publication / Unlock before clear; normal original effects continue')
     key='_i9100_audio_owner_diag'
     if key in symbols.values:
         header=kernel.read(symbols[key],16)
