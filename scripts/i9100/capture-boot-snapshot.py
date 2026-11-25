@@ -70,6 +70,25 @@ class SnapshotSession(f.Session):
         self.panic_output=out;self.panic_record=record;self.panic_transition=None
         self.panic_save_attempted=False
 
+    def observe_for(self,seconds):
+        """Drain unsolicited logs on this handle without sending commands.
+
+        Long telemetry gaps must keep servicing the existing host reader.
+        No retransmission, recovery API, second opener or ignored read error.
+        """
+        if not isinstance(seconds,(int,float)) or not 0<=seconds<=60:
+            raise ValueError('Observation gap must be bounded to 60 seconds')
+        end=self.clock()+seconds
+        if end>=self.deadline:
+            raise TimeoutError('Snapshot budget cannot cover observation gap')
+        while self.clock()<end:
+            if self.clock()>=self.deadline:
+                raise TimeoutError('Snapshot budget exhausted during observation')
+            chunk=self.transport.read()
+            if chunk:
+                self.capture.write(chunk);self.capture.flush()
+                self.receiver.feed(chunk)
+
     def command(self,verb):
         # Read-only requests remain on the same nonce/BUILD session.
         if verb not in ('ping','root-status','panic-status','panic-log') and not re.fullmatch(r'(threads|ports) [A-Za-z0-9_.-]{1,32}|read-memory [0-9a-fA-F]{8} [0-9a-fA-F]{1,8}',verb):
