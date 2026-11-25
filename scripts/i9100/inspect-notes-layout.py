@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bounded original Notes object graph on an existing verified serial owner."""
-import importlib.util,json,math,re,struct
+import importlib.util,json,math,re,struct,time
 from pathlib import Path
 HERE=Path(__file__).resolve().parent
 def module(name,file):
@@ -49,6 +49,13 @@ def capture_keyboard(kernel,state,out):
      values=struct.unpack_from('<6d',raw,32)
      b.o.require(all(math.isfinite(x) and abs(x)<=1e7 for x in values),'Invalid keyboard geometry')
      row['layer']=dict(position=list(values[:2]),bounds=list(values[2:]));save()
+ # Input enqueue completion precedes UIKit's lazy keyboard construction.
+ # Observe the original implementation singleton for a bounded interval;
+ # never resend Add or interpret an absent early object as a zero-size view.
+ deadline=time.monotonic()+8
+ while not word(0x3981f558+slide):
+  b.o.require(time.monotonic()<deadline,'Keyboard construction not observed')
+  time.sleep(.2)
  for label,getter,slot,expected,base in (
   ('keyboard',0x32f44be0,0x3981f568,'4af67c10c0f28d60784400687047',0x397e7a18),
   ('implementation',0x32f4954c,0x3981f558,'46f20000c0f28d60784400687047',0x397e7a18),
