@@ -20,7 +20,13 @@ with contextlib.redirect_stdout(io.StringIO()):
  result=m.capture_ui_observations(Kernel(events),Symbols(),out)
 row=result['virtualaudio_lock_events']['rows'][0]
 assert row['phase']==1 and row['pthread']==0x8888 and row['frames']==1 and row['object']==0x1636b04
-for n,(offset,value) in enumerate(((0,65),(16,2),(20,3),(16+14*4,17),(16+15*4,2))):
+third=(a.fixture/'events-trylock.bin').read_bytes()
+target=out/'trylock';target.mkdir()
+with contextlib.redirect_stdout(io.StringIO()):
+ decoded=m.capture_ui_observations(Kernel(third),Symbols(),target)
+row=decoded['virtualaudio_lock_events']['rows'][1]
+assert row['phase']==3 and row['pthread']==0xaaaa and row['object']==0x1636b04
+for n,(offset,value) in enumerate(((0,65),(16,2),(20,4),(16+14*4,17),(16+15*4,2))):
  bad=bytearray(events);struct.pack_into('<I',bad,offset,value);target=out/f'bad-{n}';target.mkdir()
  try:
   with contextlib.redirect_stdout(io.StringIO()):m.capture_ui_observations(Kernel(bad),Symbols(),target)
