@@ -151,6 +151,8 @@ def main():
      b.o.require(ui.wake_status(kernel,symbols)['blanked']==0,'Display slept before Add input')
      record('ADD_INPUT_READY',pid=ready['pid'],suspended=False)
      ui.input_task(session,kernel,symbols,dict(action='tap',xy=[450,55],ms=200))
+     keyboard_dir=out/'keyboard';keyboard_dir.mkdir()
+     notes.capture_keyboard(kernel,ready,keyboard_dir)
      # Capture the observable result before walking transient editor layers.
      target=out/'frame';target.mkdir()
      frame=b.frame.capture_frame(kernel,symbols,target,device,32768,record)

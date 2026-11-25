@@ -9,6 +9,57 @@ def module(name,file):
 app=module('notes_application','inspect-ui-app.py')
 b=app.b
 
+def capture_keyboard(kernel,state,out):
+ """Read fixed original keyboard objects before long framebuffer transfers."""
+ task=int(state['task'],16);user=kernel.user_pmap(int(state['pmap'],16))
+ slide=int(state['slide'],16);result=dict(pid=state['pid'],task=state['task'],
+  slide=hex(slide),objects={},limit='Sequential original singleton/layer reads; no setter or width success inferred')
+ def word(at):return struct.unpack('<I',user.read(at,4))[0]
+ def save():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+ def view(label,pointer,expected_base=None,implementation=False):
+  if not pointer:result['objects'][label]=dict(address=None);save();return
+  b.o.require(4096<=pointer<=0x3ffffe80 and not pointer&3,'Invalid keyboard object')
+  isa=word(pointer);chain=[];cls=isa
+  for _ in range(12):
+   b.o.require(4096<=cls<=0x3ffffff0 and not cls&3,'Invalid keyboard class')
+   chain.append(cls)
+   if cls==0x397e7a18+slide:break  # original UIView
+   cls=word(cls+4)
+   if not cls:break
+  b.o.require(expected_base is None or expected_base+slide in chain,'Unexpected keyboard class')
+  row=dict(address=hex(pointer),isa=hex(isa),class_chain=[hex(x) for x in chain])
+  result['objects'][label]=row;save()
+  if implementation:
+   raw=user.read(pointer,144);(out/(label+'.bin')).write_bytes(raw)
+   row.update(layout=hex(struct.unpack_from('<I',raw,140)[0]),
+    geometry_delegate=hex(struct.unpack_from('<I',raw,132)[0]));save()
+  if 0x397e7a18+slide in chain:
+   layer=word(pointer+4)
+   if layer:
+    internal=word(layer+12)
+    if internal:
+     raw=user.read(internal,128);(out/(label+'-layer.bin')).write_bytes(raw)
+     values=struct.unpack_from('<6d',raw,32)
+     b.o.require(all(math.isfinite(x) and abs(x)<=1e7 for x in values),'Invalid keyboard geometry')
+     row['layer']=dict(position=list(values[:2]),bounds=list(values[2:]));save()
+ for label,getter,slot,expected,base in (
+  ('keyboard',0x32f44be0,0x3981f568,'4af67c10c0f28d60784400687047',0x397e7a18),
+  ('implementation',0x32f4954c,0x3981f558,'46f20000c0f28d60784400687047',0x397e7a18),
+  ('peripheral',0x32f36ec8,0x39821494,'90b54af2bc5401afc0f28e647c442068',None)):
+  b.o.require(user.read(getter+slide,len(bytes.fromhex(expected)))==bytes.fromhex(expected),
+              'Original keyboard getter changed')
+  view(label,word(slot+slide),base,implementation=label=='implementation')
+ result['dynamic_width_flag']=user.read(0x3981f54c+slide,1)[0];save()
+ impl=result['objects']['implementation']
+ if impl.get('layout'):view('layout',int(impl['layout'],16),0x397e7a18)
+ peripheral=result['objects']['peripheral']
+ if peripheral.get('address'):
+  raw=user.read(int(peripheral['address'],16),12)
+  view('host_view',struct.unpack_from('<I',raw,4)[0],0x397e7a18)
+  view('automatic_keyboard',struct.unpack_from('<I',raw,8)[0],0x397e7a18)
+ b.o.require(kernel.u32(task+0x18)==int(state['map'],16),'Keyboard task map changed')
+ save();return result
+
 def capture(session,kernel,symbols,layout,out):
  """No opener, writes, ObjC invocation or retry; malformed graph stops."""
  target=out/'application';target.mkdir()
