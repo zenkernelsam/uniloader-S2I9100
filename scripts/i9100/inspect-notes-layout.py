@@ -141,6 +141,18 @@ def capture(session,kernel,symbols,layout,out):
     values=[struct.unpack_from('<I',raw,((offset+i)%capacity)*4)[0] for i in range(count)]
    else:return None
    return values
+  keyboard={}
+  for label,getter,slot,expected in (
+   ('keyboard',0x32f44be0,0x3981f568,'4af67c10c0f28d60784400687047'),
+   ('implementation',0x32f4954c,0x3981f558,'46f20000c0f28d60784400687047'),
+   ('peripheral',0x32f36ec8,0x39821494,'90b54af2bc5401afc0f28e647c442068')):
+   b.o.require(user.read(getter+cache_slide,len(bytes.fromhex(expected)))==bytes.fromhex(expected),
+               'Original keyboard singleton getter differs: '+label)
+   pointer=word(slot+cache_slide)
+   keyboard[label]=hex(pointer)
+   if pointer:pending.append(pointer)
+  result['keyboard_singletons']=keyboard
+  result['keyboard_dynamic_width_flag']=read(0x3981f54c+cache_slide,1)[0]
   while pending:
    address=pending.pop(0)
    if not address or address in seen:continue
@@ -177,7 +189,9 @@ def capture(session,kernel,symbols,layout,out):
       '_transitionView','_viewControllers','_childViewControllers','_subviewCache','_noteListController',
       '_listController','_rootController','_controller','_addButton','_cancelButton',
       '_navigationItem','_leftViews','_rightViews','_titleView','_customView',
-      '_leftBarButtonItem','_rightBarButtonItem','_leftBarButtonItems','_rightBarButtonItems'):continue
+      '_leftBarButtonItem','_rightBarButtonItem','_leftBarButtonItems','_rightBarButtonItems',
+      '_automaticKeyboard','_hostView','m_layout','m_geometryDelegate','_keyplaneView',
+      '_backgroundView','_keyboard'):continue
     b.o.require(4096<=pointer<=0x3fffffff and not pointer&3,'Invalid Notes child pointer')
     values=array(pointer)
     if values is not None:obj.setdefault('arrays',{})[name]=[hex(x) for x in values];pending.extend(values)
