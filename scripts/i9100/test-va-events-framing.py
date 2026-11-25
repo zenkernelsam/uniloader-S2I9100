@@ -26,6 +26,11 @@ with contextlib.redirect_stdout(io.StringIO()):
  decoded=m.capture_ui_observations(Kernel(third),Symbols(),target)
 row=decoded['virtualaudio_lock_events']['rows'][1]
 assert row['phase']==3 and row['pthread']==0xaaaa and row['object']==0x1636b04
+install=(a.fixture/'file-install.bin').read_bytes()
+target=out/'file-backed';target.mkdir()
+with contextlib.redirect_stdout(io.StringIO()):
+ decoded=m.capture_ui_observations(Kernel(third),Symbols(),target)
+assert decoded['virtualaudio_events_install']['file_backed']==1
 for n,(offset,value) in enumerate(((0,65),(16,2),(20,4),(16+14*4,17),(16+15*4,2))):
  bad=bytearray(events);struct.pack_into('<I',bad,offset,value);target=out/f'bad-{n}';target.mkdir()
  try:
