@@ -134,7 +134,19 @@ int i9100_power_poll(struct i9100_power_state *s)
  uint64_t now=s->io.now_ns(s->io.cookie);
  if(!now)goto failure;
  uint64_t limit=(s->recharging?5400ULL:18000ULL)*1000000000ULL;
- if(i9100_power_elapsed(s->charge_start,s->charge_elapsed_base,now)>=limit)s->timeout=1;
+ uint64_t elapsed=i9100_power_elapsed(s->charge_start,s->charge_elapsed_base,now);
+ /* U1 completes a bounded maintenance cycle instead of latching the
+  * first-charge safety timeout. Confirm off before returning to FULL;
+  * only two subsequent fresh cool/low-voltage samples may start another
+  * 90-minute cycle. Existing timeouts and invalid clocks remain latched. */
+ if(!s->timeout && s->recharging && elapsed>=limit && elapsed!=~(uint64_t)0){
+  if(!i9100_power_stop(s)){stop_failed=1;goto failure;}
+  s->full=1;s->recharging=s->recharge_low_count=0;
+  s->charge_start=s->charge_refresh=0;
+  s->charge_elapsed_base=s->refresh_elapsed_base=0;
+  s->reason=I9100_POWER_FULL;return 0;
+ }
+ if(elapsed>=limit)s->timeout=1;
  if(s->timeout){s->reason=I9100_POWER_TIMEOUT;goto stop;}
  /* Vendor refreshes the charger every ten minutes. The software cycle
   * start remains unchanged: refresh never postpones the safety deadline. */
