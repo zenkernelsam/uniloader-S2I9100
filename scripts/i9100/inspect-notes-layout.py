@@ -16,6 +16,13 @@ def capture_keyboard(kernel,state,out):
   slide=hex(slide),objects={},limit='Sequential original singleton/layer reads; no setter or width success inferred')
  def word(at):return struct.unpack('<I',user.read(at,4))[0]
  def save():(out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+ if '_i9100_notes_keyboard_width_diag' in kernel.symbols.values:
+  raw=kernel.read(kernel.symbols['_i9100_notes_keyboard_width_diag'],48)
+  (out/'installation.bin').write_bytes(raw);w=struct.unpack('<12I',raw)
+  b.o.require(w[0]==1 and w[1] in (1,2,3),'Unknown keyboard width installation')
+  result['installation']=dict(zip('version state pid task idversion slide reason index vm_error installed restore_error touched'.split(),w))
+  b.o.require(w[2]==state['pid'] and w[3]==task and w[5]==slide,'Keyboard installation belongs to another Notes')
+  save()
  def view(label,pointer,expected_base=None,implementation=False):
   if not pointer:result['objects'][label]=dict(address=None);save();return
   b.o.require(4096<=pointer<=0x3ffffe80 and not pointer&3,'Invalid keyboard object')

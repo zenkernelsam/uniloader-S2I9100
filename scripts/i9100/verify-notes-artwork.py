@@ -170,6 +170,11 @@ def main():
      frame=b.frame.capture_frame(kernel,symbols,home,device,32768,record)
      current=(home/'framebuffer.bin').read_bytes()
      b.o.require(tile(current)==expected,'Current Notes tile differs; app input canceled')
+     # A complete scanout can outlast the normal 8-second lock screen
+     # timer. Wake on a newly observed sleep after the tile was verified;
+     # no app tap has been sent, so this is not a tap retry.
+     if ui.wake_status(kernel,symbols)['blanked']:
+      ui.wake_swipe(session,kernel,symbols,dict(xy=[95,730,360,730],ms=600),record)
      b.o.require(ui.wake_status(kernel,symbols)['blanked']==0,
                  'Display slept before app input; no tap')
      record('HOME_VERIFIED',reference_build=old['tag'],current_build=symbols.tag)
