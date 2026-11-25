@@ -507,7 +507,7 @@ def capture_ui_observations(kernel, symbols, out):
         raw=kernel.read(symbols[file_key],32);(out/'virtualaudio-file-events-diag.bin').write_bytes(raw)
         w=struct.unpack('<8I',raw)
         result['virtualaudio_file_events']=dict(zip(
-            'checks crypto_errors hash_errors first_block_transforms reserved1 reserved2 fourth_block_transforms reserved3'.split(),w))
+            'checks crypto_errors hash_errors first_block_transforms sixth_block_transforms reserved2 fourth_block_transforms reserved3'.split(),w))
     if key in symbols.values:
         raw=kernel.read(symbols[key],64);(out/'virtualaudio-events-install.bin').write_bytes(raw)
         w=struct.unpack('<16I',raw)
@@ -522,14 +522,14 @@ def capture_ui_observations(kernel, symbols, out):
         rows=[]
         for n in range(count):
             w=struct.unpack_from('<64I',raw,(4+n*64)*4)
-            if w[0]!=n+1 or w[1] not in (1,2,3) or w[14]>16 or w[15]!=1:
+            if w[0]!=n+1 or w[1] not in (1,2,3,4,5) or w[14]>16 or w[15]!=1:
                 raise ValueError('Unknown VA lock event')
             fields='sequence phase pid task thread sp object result pthread cpp_owner owner_low owner_high fp lr frames version'.split()
             row=dict(zip(fields,w[:16]))
             row['frame_chain']=[dict(zip(('fp','previous','lr'),w[16+i*3:19+i*3])) for i in range(w[14])]
             rows.append(row)
         result['virtualaudio_lock_events']=dict(count=count,rows=rows,
-            limit='Exact base Lock / TryLock success before owner publication, Unlock before clear; normal original effects continue')
+            limit='Lock/TryLock success, Unlock before clear, deferred init entry/normal exit; original effects continue')
     key='_i9100_audio_owner_diag'
     if key in symbols.values:
         header=kernel.read(symbols[key],16)
