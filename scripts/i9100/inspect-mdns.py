@@ -493,7 +493,7 @@ def capture_ui_observations(kernel, symbols, out):
         w=struct.unpack('<16I',raw)
         if w[0]!=1 or w[1] not in (0,1,2,3):raise ValueError('Unknown VA event installation')
         result['virtualaudio_events_install']=dict(zip(
-            'version state pid task idversion image reason vm_error code installed restore_error touched reserved0 reserved1 reserved2 reserved3'.split(),w))
+            'version state pid task idversion image reason vm_error code installed restore_error touched observed_checks latest_threads first_threads reserved3'.split(),w))
     key='_i9100_va_lock_events'
     if key in symbols.values:
         raw=kernel.read(symbols[key],(4+64*64)*4);(out/'virtualaudio-lock-events.bin').write_bytes(raw)
