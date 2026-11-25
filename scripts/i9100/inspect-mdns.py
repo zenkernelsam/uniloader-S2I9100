@@ -81,6 +81,7 @@ ABORT_SYMBOLS.add('_i9100_media_identity')
 ABORT_SYMBOLS.add('_i9100_audio_owner_diag')
 ABORT_SYMBOLS.add('_i9100_audio_owner_stack')
 ABORT_SYMBOLS.add('_i9100_va_lock_trace')
+ABORT_SYMBOLS.add('_i9100_va_first_stack')
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_diag','_i9100_fig_rpc_capacity'})
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_wait','_i9100_media_semaphore_diag'})
 ABORT_SYMBOLS.add('_i9100_early_process_diag')
@@ -463,6 +464,28 @@ def capture_ui_observations(kernel, symbols, out):
             result['virtualaudio_lock_trace']=dict(version=version,pid=pid,task=task,idversion=idversion,image=image,samples=samples,rows=rows)
         elif search_stage:
             result['virtualaudio_lock_search']=dict(stage=search_stage,images=image_count,samples=samples)
+    key='_i9100_va_first_stack'
+    if key in symbols.values:
+        header=kernel.read(symbols[key],64)
+        w=struct.unpack('<16I',header)
+        if w[0]:
+            if w[0]!=1 or w[1]!=1 or w[13]>24 or w[14]>12:
+                raise ValueError('Unknown earliest VA stack layout')
+            raw=kernel.read(symbols[key],(16+72+12*136)*4)
+            (out/'virtualaudio-first-stack.bin').write_bytes(raw)
+            fields='published version pid task idversion image sample syscall thread sp pthread owner_low owner_high frames slots reserved'.split()
+            result['virtualaudio_first_stack']=record=dict(zip(fields,w),frame_chain=[],native_stacks=[],
+                limit='Earliest sampled owner context; sequential original FP/stack bytes, not exact lock entry')
+            for n in range(w[13]):
+                values=struct.unpack_from('<3I',raw,(16+n*3)*4)
+                record['frame_chain'].append(dict(zip(('fp','previous','lr'),values)))
+            for n in range(w[14]):
+                at=(88+n*136)*4;values=struct.unpack_from('<8I',raw,at)
+                item=dict(zip('fp previous lr start copy_error bytes frame_index version'.split(),values))
+                if item['version']!=1 or item['bytes'] not in (0,512) or item['frame_index']>=w[13]:
+                    raise ValueError('Unknown original VA stack slot')
+                item['raw_hex']=raw[at+32:at+32+item['bytes']].hex()
+                record['native_stacks'].append(item)
     key='_i9100_audio_owner_diag'
     if key in symbols.values:
         header=kernel.read(symbols[key],16)
