@@ -83,6 +83,7 @@ ABORT_SYMBOLS.add('_i9100_audio_owner_stack')
 ABORT_SYMBOLS.add('_i9100_va_lock_trace')
 ABORT_SYMBOLS.add('_i9100_va_first_stack')
 ABORT_SYMBOLS.update({'_i9100_va_events_install','_i9100_va_lock_events'})
+ABORT_SYMBOLS.add('_i9100_va_map_observation')
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_diag','_i9100_fig_rpc_capacity'})
 ABORT_SYMBOLS.update({'_i9100_media_dispatch_wait','_i9100_media_semaphore_diag'})
 ABORT_SYMBOLS.add('_i9100_early_process_diag')
@@ -487,6 +488,19 @@ def capture_ui_observations(kernel, symbols, out):
                     raise ValueError('Unknown original VA stack slot')
                 item['raw_hex']=raw[at+32:at+32+item['bytes']].hex()
                 record['native_stacks'].append(item)
+    key='_i9100_va_map_observation'
+    if key in symbols.values:
+        raw=kernel.read(symbols[key],(4+8*16)*4)
+        (out/'virtualaudio-map-observation.bin').write_bytes(raw)
+        version,capacity,stride,count=struct.unpack_from('<4I',raw)
+        if (version,capacity,stride)!=(1,8,16) or count>8:raise ValueError('Unknown VA map observation')
+        rows=[]
+        for n in range(count):
+            w=struct.unpack_from('<16I',raw,(4+n*16)*4)
+            if w[0]!=n+1 or w[15]!=1:raise ValueError('Unpublished VA map row')
+            rows.append(dict(zip('sequence pid idversion task thread mapped requested bytes prot flags fd threads pc lr load_commands version'.split(),w)))
+        result['virtualaudio_map_observation']=dict(count=count,rows=rows,
+            limit='Original UUID-qualified successful mmap header; no claim code was fully loaded or safe to patch')
     key='_i9100_va_events_install'
     if key in symbols.values:
         raw=kernel.read(symbols[key],64);(out/'virtualaudio-events-install.bin').write_bytes(raw)
