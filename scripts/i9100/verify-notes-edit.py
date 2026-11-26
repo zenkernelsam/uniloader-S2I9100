@@ -2,6 +2,7 @@
 """Verify Notes input and save on one BUILD-qualified serial owner."""
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -73,7 +74,13 @@ def ready(session, kernel, symbols, state, layout, output):
     raise TimeoutError("Notes remains unavailable; no input")
 
 
-def exercise(session, kernel, symbols, device, output, record):
+def glyph(raw):
+    return b"".join(raw[row * 1920 + 8 * 4:row * 1920 + 40 * 4]
+                    for row in range(110, 145))
+
+
+def exercise(session, kernel, symbols, device, output, record,
+             reopen_reference=None, wake_cycle=False):
     layout = json.loads(
         (b.o.ROOT / "research/ios6-alert-dismiss-20261117-0200/ui-runtime-layout.json")
         .read_text()
@@ -138,34 +145,115 @@ def exercise(session, kernel, symbols, device, output, record):
         if ui.wake_status(kernel, symbols)["blanked"]:
             ui.wake_swipe(session, kernel, symbols,
                           dict(xy=[95, 730, 360, 730], ms=600), record)
+        else:
+            target = output / "awake-application"
+            target.mkdir()
+            current = notes.app.capture(
+                session, kernel, symbols, "MobileNotes", layout, target, flags_only=True
+            )
+            b.o.require((current["pid"], current["task"]) == (state["pid"], state["task"]),
+                        "Notes changed while checking the awake display")
+            if current["flags"]["isSuspendedUnderLock"]:
+                b.o.require(ui.wake_status(kernel, symbols)["blanked"] == 0,
+                            "Lock display slept before swipe; no input")
+                record("UNLOCK_AWAKE_DISPLAY", input=ui.input_task(
+                    session, kernel, symbols,
+                    dict(action="swipe", xy=[95, 730, 360, 730], ms=600)
+                ))
         target = output / "before-add-ready"
         target.mkdir()
         state = ready(session, kernel, symbols, state, layout, target)
         require_top("NotesListController")
-        tap(450, 55)
-        keyboard = output / "keyboard"
-        keyboard.mkdir()
-        geometry = notes.capture_keyboard(kernel, state, keyboard)
-        b.o.require(geometry["objects"]["layout"]["layer"]["bounds"] == [0., 0., 360., 216.],
-                    "Actual keyboard does not cover the full canvas")
-        require_top("NotesDisplayController")
-        tap(456, 565)
-        require_top("NotesDisplayController")
-        tap(440, 55)
-        require_top("NotesDisplayController")
-        tap(40, 55)
-        require_top("NotesListController")
-        record("SAVE_NAVIGATION_COMPLETED", pid=state["pid"], task=state["task"])
-    target = output / "saved-list"
+        if reopen_reference:
+            reference_path = b.o.confined(reopen_reference, b.f.REPO / "out")
+            metadata = json.loads(reference_path.read_text())
+            original_frame = (reference_path.parent / "framebuffer.bin").read_bytes()
+            b.o.require(
+                metadata["tag"] == symbols.tag and
+                (metadata["width"], metadata["height"], metadata["stride"], metadata["format"])
+                == (480, 800, 1920, "BGRX32") and
+                len(original_frame) == 1536000 and
+                hashlib.sha256(original_frame).hexdigest() == metadata["raw_sha256"],
+                "Saved Notes row reference is not qualified",
+            )
+            physical = kernel.u32(symbols["_i9100_fb_physical"])
+            b.o.require(0x40000000 <= physical < physical + 1536000 <= 0x80000000,
+                        "Notes scanout outside DRAM")
+            count = 35 * 1920
+            current_row = b"".join(
+                kernel.read_phys(physical + 110 * 1920 + offset, min(32768, count - offset))
+                for offset in range(0, count, 32768)
+            )
+            current_glyph = b"".join(current_row[row * 1920 + 8 * 4:row * 1920 + 40 * 4]
+                                     for row in range(35))
+            b.o.require(current_glyph == glyph(original_frame),
+                        "Current saved-note glyph differs; no row tap")
+            record("SAVED_ROW_VERIFIED", sha256=hashlib.sha256(current_glyph).hexdigest(),
+                   atomic_frame=False)
+            require_top("NotesListController")
+            tap(100, 124)
+            require_top("NotesDisplayController")
+        else:
+            tap(450, 55)
+            keyboard = output / "keyboard"
+            keyboard.mkdir()
+            geometry = notes.capture_keyboard(kernel, state, keyboard)
+            b.o.require(geometry["objects"]["layout"]["layer"]["bounds"] == [0., 0., 360., 216.],
+                        "Actual keyboard does not cover the full canvas")
+            require_top("NotesDisplayController")
+            tap(456, 565)
+            require_top("NotesDisplayController")
+            tap(440, 55)
+            require_top("NotesDisplayController")
+            tap(40, 55)
+            require_top("NotesListController")
+            record("SAVE_NAVIGATION_COMPLETED", pid=state["pid"], task=state["task"])
+    target = output / ("reopened-note" if reopen_reference else "saved-list")
     target.mkdir()
     frame = b.frame.capture_frame(kernel, symbols, target, device, 32768, record)
     final = output / "after-save-ready"
     final.mkdir()
     ready(session, kernel, symbols, state, layout, final)
+    cycles = {}
+    if wake_cycle:
+        cycles["home_input"] = ui.input_task(
+            session, kernel, symbols, dict(action="home", ms=200)
+        )
+        target = output / "home"
+        target.mkdir()
+        cycles["home_frame"] = b.frame.capture_frame(
+            kernel, symbols, target, device, 32768, record
+        )
+        awake = ui.wake_status(kernel, symbols)
+        b.o.require(awake["blanked"] == 0, "Display slept before the power test")
+        cycles["sleep_input"] = ui.input_task(
+            session, kernel, symbols, dict(action="power", ms=200)
+        )
+        sleeping = ui.wake_status(kernel, symbols)
+        b.o.require(sleeping["blanked"] == 1 and
+                    sleeping["display_sequence"] > awake["display_sequence"],
+                    "Explicit power sleep was not observed")
+        record("SLEEP_VERIFIED", **sleeping)
+        cycles["wake_swipe"] = ui.wake_swipe(
+            session, kernel, symbols, dict(xy=[95, 730, 360, 730], ms=600), record
+        )
+        target = output / "after-wake"
+        target.mkdir()
+        cycles["after_wake_frame"] = b.frame.capture_frame(
+            kernel, symbols, target, device, 32768, record
+        )
+        _, ports = session.command("ports MobileNotes")
+        (output / "notes-after-home.txt").write_bytes(ports)
+        b.o.require(notes.app.identity(ports) == (state["pid"], int(state["task"], 16)),
+                    "Notes was replaced during the wake test")
     return dict(
         tag=symbols.tag, pid=state["pid"], task=state["task"],
-        frame=frame, status=ui.status(session, kernel, symbols),
-        limit="Input and Done/Back completed on verified pages; confirm the saved row in the frame, then reopen it. Disk durability is unverified.",
+        frame=frame, cycles=cycles, status=ui.status(session, kernel, symbols),
+        limit=("Matched saved-row glyph, reopened its verified controller, and retained "
+               "the resulting frame. Inspect the text; disk durability is unverified."
+               if reopen_reference else
+               "Input and Done/Back completed on verified pages; confirm the saved row "
+               "in the frame, then reopen it. Disk durability is unverified."),
     )
 
 
@@ -173,7 +261,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kernel", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--reopen-reference", type=Path)
+    parser.add_argument("--wake-cycle", action="store_true")
     args = parser.parse_args()
+    if args.wake_cycle and not args.reopen_reference:
+        parser.error("--wake-cycle requires --reopen-reference")
     output = b.o.confined(args.output, b.f.REPO / "out")
     b.o.require(not output.exists(), "Fresh verification output required")
     symbols = b.m.Symbols(b.o.confined(args.kernel, b.f.REPO / "out"))
@@ -206,7 +298,8 @@ def main():
                 (output / "before.json").write_text(
                     json.dumps(ui.status(session, kernel, symbols), indent=2) + "\n"
                 )
-                result = exercise(session, kernel, symbols, device, output, record)
+                result = exercise(session, kernel, symbols, device, output, record,
+                                  args.reopen_reference, args.wake_cycle)
                 (output / "result.json").write_text(json.dumps(result, indent=2) + "\n")
                 record("DONE", power=result["status"]["power"])
             except BaseException as error:
