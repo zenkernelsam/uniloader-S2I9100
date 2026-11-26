@@ -33,9 +33,21 @@ def capture_keyboard(kernel,state,out):
  if '_i9100_notes_keyboard_shape_diag' in kernel.symbols.values:
   raw=kernel.read(kernel.symbols['_i9100_notes_keyboard_shape_diag'],48)
   (out/'shape-installation.bin').write_bytes(raw);w=struct.unpack('<12I',raw)
-  b.o.require(w[0]==1 and w[1] in (1,2,3),'Unknown keyboard shape installation')
+  b.o.require(w[0] in (1,2) and w[1] in (1,2,3),'Unknown keyboard shape installation')
   result['shape_installation']=dict(zip('version state pid task idversion slide reason vm_error code installed restore_error touched'.split(),w))
   b.o.require(w[2]==state['pid'] and w[3]==task and w[5]==slide,'Shape installation belongs to another Notes')
+  if w[0]==2 and '_i9100_notes_shape_events' in kernel.symbols.values:
+   raw=kernel.read(kernel.symbols['_i9100_notes_shape_events'],264)
+   (out/'shape-events.bin').write_bytes(raw)
+   result['shape_events']={}
+   for role,constructor in enumerate(('initWithCoder','initWithGeometry')):
+    events={}
+    for phase,label in enumerate(('before','scaled','rejected')):
+     version,count,pointer,*rectangles=struct.unpack_from('<3I8f',raw,(role*3+phase)*44)
+     if version!=w[4] or not count:continue
+     finite=[value if math.isfinite(value) else None for value in rectangles]
+     events[label]=dict(count=count,widest_sample=hex(pointer),frame=finite[:4],padded_frame=finite[4:])
+    result['shape_events'][constructor]=events
   save()
  def view(label,pointer,expected_base=None,implementation=False):
   if not pointer:result['objects'][label]=dict(address=None);save();return
