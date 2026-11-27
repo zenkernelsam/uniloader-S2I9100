@@ -28,12 +28,16 @@ def decode(raw,expected_source=None):
     words=struct.unpack('<32I',raw);row=dict(zip(FIELDS,words))
     require(words[:3]==(MAGIC,1,128) and words[3]>0,'USB trace not published by the new loader')
     require(words[31]==fnv(raw[:-4]),'USB trace checksum differs; no reread')
-    require(row['state']<=3 and row['fault']<=5 and row['ep0_state']<=4 and row['flags']<=15,
+    require(row['state']<=3 and row['fault']<=5 and row['ep0_state']<=4 and row['flags']<=31,
             'USB trace state differs')
     require(row['recovery'] in (0,1,0x101,0x201),'Unknown checked-stop proof')
     require((row['fault']>0)==(row['state']==3) and (not row['recovery'] or row['fault']>0),
             'Recovery/fault state is inconsistent')
+    if row['flags']&16:
+        require(all(words[index]==0 for index in (14,*range(16,27))),
+                'Unavailable USB MMIO cannot contain sampled registers')
     row.update(ticks=(row['ticks_high']<<32)|row['ticks_low'],
+        mmio_sampled=not bool(row['flags']&16),
         recovery_leased=bool(row['recovery']&1),
         stop_result={0:'not-recorded',1:'confirmed-off',2:'failed-stop'}[(row['recovery']>>8)&3],
         source_matches=None if expected_source is None else row['source_fingerprint']==expected_source,

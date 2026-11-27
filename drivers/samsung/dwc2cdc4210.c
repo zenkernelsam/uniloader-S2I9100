@@ -820,15 +820,21 @@ static void charge_trace_publish(unsigned force)
 {
  if(!charge_identity)return;
  uint64_t now=i9100_boot_charge_ticks();
- if(!now || (!force && now>=charge_trace_at && now-charge_trace_at<24000000U))return;
+ if((!now && !force) || (!force && now>=charge_trace_at && now-charge_trace_at<24000000U))return;
  charge_trace_at=now;if(++charge_trace_sequence==0)charge_trace_sequence=1;
  uint32_t words[32]={I9U_TRACE_MAGIC,1,128,charge_trace_sequence,(uint32_t)now,(uint32_t)(now>>32),
   charge_session.state,charge_session.recovery_taken,charge_polls,charge_rx_count,
   charge_session.setup_sequence,charge_last_setup,charge_session.ep0_completions,
-  charge_session.ep1_completions,GINTSTS,charge_last_rx,DIEPCTL(0),DIEPTSIZ(0),DIEPINT(0),
-  DOEPCTL(0),DOEPTSIZ(0),DOEPINT(0),DIEPCTL(1),DIEPTSIZ(1),DIEPINT(1),DTXFSTS(1),PCGCCTL,
-  charge_session.fault,(unsigned)(configured|(host_open<<1)|(ep1_busy<<2)|(in_poll<<3)),
+  charge_session.ep1_completions,0,charge_last_rx,0,0,0,0,0,0,0,0,0,0,0,
+  charge_session.fault,(unsigned)(configured|(host_open<<1)|(ep1_busy<<2)|(in_poll<<3)|(usb_ok?0:16U)),
   charge_source_fingerprint(),charge_ep0_state,0};
+ /* A failed init may leave the core gated. Keep a RAM-only fault record
+  * without touching those registers; bit4 explicitly marks no MMIO sample. */
+ if(usb_ok){
+  words[14]=GINTSTS;words[16]=DIEPCTL(0);words[17]=DIEPTSIZ(0);words[18]=DIEPINT(0);
+  words[19]=DOEPCTL(0);words[20]=DOEPTSIZ(0);words[21]=DOEPINT(0);
+  words[22]=DIEPCTL(1);words[23]=DIEPTSIZ(1);words[24]=DIEPINT(1);words[25]=DTXFSTS(1);words[26]=PCGCCTL;
+ }
  words[31]=i9u_trace_checksum(words);i9u_trace_publish(I9100_CHARGE_USB_TRACE_LIVE,words);
  if(charge_session.fault && !charge_fault_saved){
   charge_fault_saved=1;memcpy(charge_fault_words,words,sizeof(words));
@@ -1031,6 +1037,9 @@ drain:
 unsigned usbcdc4210_charge_take_recovery(void)
 {
  if(!charge_identity || charge_recovery_used || charge_control.leased || charge_action_ready)return 0;
+ /* Board supervision owns the diagnostic timer even when USB init failed
+  * or no SET_CONFIG arrived. USB init state must not disable this check. */
+ (void)i9u_poll_deadline(&charge_session,i9100_boot_charge_ticks());
  unsigned reason=i9u_take_recovery(&charge_session);
  if(reason){charge_recovery_used=1;charge_trace_publish(1);}return reason;
 }
@@ -1275,6 +1284,9 @@ void usbcdc4210_charge_identity(int enable)
   charge_trace_at=0;charge_trace_sequence=charge_fault_saved=0;
  }
  charge_identity=(unsigned)enable;
+ /* Start before lengthy USB initialization and enumeration. Repeated
+  * identity calls and bus resets cannot buy another diagnostic interval. */
+ if(charge_identity)(void)i9u_poll_deadline(&charge_session,i9100_boot_charge_ticks());
 }
 int usbcdc4210_init(void)
 {

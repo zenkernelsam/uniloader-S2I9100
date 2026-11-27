@@ -9,7 +9,7 @@
 enum {I9U_CLOSED=0,I9U_STATUS=1,I9U_OPEN=2,I9U_FAULT=3};
 enum {I9U_NO_FAULT=0,I9U_NO_OPEN=1,I9U_CONTROL_STALL=2,I9U_IN_STALL=3,I9U_IO=4,I9U_CLOCK=5};
 struct i9100_charge_usb_session {
- uint64_t configured_at,pending_at,in_started,timeout_ticks;
+ uint64_t configured_at,pending_at,in_started,timeout_ticks,started_at;
  unsigned setup_sequence,pending_sequence,pending_dtr,configured,opened,had_open;
  unsigned state,fault,recovery_taken,ready_pending,report_pending,in_busy;
  unsigned setup_count,ep0_completions,ep1_completions,discarded_bytes;
@@ -37,6 +37,9 @@ static inline void i9u_configure(struct i9100_charge_usb_session *s,unsigned val
 {
  s->configured=value==1;s->opened=0;
  if(s->configured && !s->configured_at)s->configured_at=now;
+ /* Legacy callers can begin at configuration; the real charger begins
+  * earlier, before USB init, so failed enumeration cannot postpone it. */
+ if(s->configured && !s->started_at)s->started_at=now;
  s->state=s->fault?I9U_FAULT:I9U_CLOSED;
 }
 static inline void i9u_dtr(struct i9100_charge_usb_session *s,unsigned open,uint64_t now)
@@ -65,10 +68,12 @@ static inline void i9u_fault(struct i9100_charge_usb_session *s,unsigned reason)
 }
 static inline unsigned i9u_poll_deadline(struct i9100_charge_usb_session *s,uint64_t now)
 {
- if(!s->timeout_ticks || s->fault || !s->configured_at || !now)return s->fault;
- if(now<s->configured_at || (s->pending_at && now<s->pending_at) ||
+ if(!s->timeout_ticks || s->fault)return s->fault;
+ if(!now){if(s->started_at)i9u_fault(s,I9U_CLOCK);return s->fault;}
+ if(!s->started_at)s->started_at=now;
+ if(now<s->started_at || (s->configured_at && now<s->configured_at) || (s->pending_at && now<s->pending_at) ||
     (s->in_started && now<s->in_started)){i9u_fault(s,I9U_CLOCK);return s->fault;}
- if(!s->had_open && now-s->configured_at>=s->timeout_ticks)i9u_fault(s,I9U_NO_OPEN);
+ if(!s->had_open && now-s->started_at>=s->timeout_ticks)i9u_fault(s,I9U_NO_OPEN);
  else if(s->pending_dtr && now-s->pending_at>=s->timeout_ticks)i9u_fault(s,I9U_CONTROL_STALL);
  else if(s->opened && s->in_busy && now-s->in_started>=s->timeout_ticks)i9u_fault(s,I9U_IN_STALL);
  return s->fault;
