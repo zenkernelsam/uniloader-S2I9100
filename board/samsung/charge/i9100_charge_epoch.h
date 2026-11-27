@@ -128,9 +128,9 @@ static inline unsigned i9100_charge_epoch_restore(struct i9100_power_state *s,
   s->recharge_low_count=0; /* New fuel/ADC samples own recharge qualification. */
   uint64_t limit=(s->recharging?5400ULL:18000ULL)*1000000000ULL;
   uint64_t total=i9100_power_elapsed(s->charge_start,s->charge_elapsed_base,now_ns);
-  /* Complete a healthy maintenance period at the next real policy poll,
+  /* Complete a healthy charging period at the next real policy poll,
    * after confirming off. Inherited timeouts and invalid clocks stay latched. */
-  if(s->timeout || (total>=limit && (!s->recharging || total==~(uint64_t)0))){
+  if(s->timeout || (total>=limit && (s->thermal_block || total==~(uint64_t)0))){
    s->timeout=1;s->reason=I9100_POWER_TIMEOUT;return I9E_EXPIRED;
   }
   return I9E_RESTORED;

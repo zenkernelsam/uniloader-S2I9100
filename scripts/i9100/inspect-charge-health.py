@@ -268,6 +268,22 @@ def capture(kernel,symbols,out):
     raw=kernel.read(address,4*(4+16*stride))
     (out/'charge-diag.bin').write_bytes(raw)
     result=decode(raw)
+    result['linked_policy_versions']={}
+    for symbol,field,supported in (('_i9100_power_muic_route_version','muic_route',(1,)),
+                         ('_i9100_power_cycle_policy_version','charge_cycle',(2,)),
+                         ('_i9100_power_epoch_publication_version','epoch_publication',(2,3))):
+        if symbol in symbols.values:
+            version_value=kernel.u32(symbols[symbol])
+            if version_value not in supported:raise ValueError('Unknown linked charging policy version')
+            result['linked_policy_versions'][field]=version_value
+    if '_i9100_charge_epoch_live' in symbols.values:
+        live_address=symbols['_i9100_charge_epoch_live']
+        result['epoch_publication_layout']=dict(address=hex(live_address),bytes=128,
+            page_offset=live_address&4095,single_page=(live_address&4095)+128<=4096,
+            aligned_128=not bool(live_address&127))
+        if result['linked_policy_versions'].get('epoch_publication')==3:
+            if not result['epoch_publication_layout']['aligned_128'] or not result['epoch_publication_layout']['single_page']:
+                raise ValueError('Aligned epoch publisher crosses a physical read boundary')
     (out/'charge-diag.json').write_text(json.dumps(result,indent=2)+'\n')
     if '_i9100_cdc_liveness_diag' in symbols.values:
         cdc_address=symbols['_i9100_cdc_liveness_diag']

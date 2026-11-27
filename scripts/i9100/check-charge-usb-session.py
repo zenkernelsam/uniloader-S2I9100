@@ -57,5 +57,5 @@ for i,cmd in enumerate((['clang','-O1','-g','-Wall','-Wextra','-Werror','-fno-pi
     r=subprocess.run(cmd,text=True,capture_output=True);(out/f'command-{i}.log').write_text(r.stdout+r.stderr)
     if r.returncode:print((r.stdout+r.stderr)[-2500:],file=sys.stderr);r.check_returncode()
     if r.stdout:print(r.stdout.strip(),flush=True)
-(out/'result.json').write_text(json.dumps(dict(result='PASS',hardware=False,source_sha256={str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (repo/'board/samsung/i9100-charge-usb-session.h',Path(__file__))},limit='Production state helper and RAM models, no actual USB, reset, watchdog or charge current'),indent=2)+'\n')
+(out/'result.json').write_text(json.dumps(dict(result='PASS',hardware=False,source_sha256={str(p.relative_to(repo)):hashlib.sha256(p.read_bytes()).hexdigest() for p in (repo/'board/samsung/i9100-charge-usb-session.h',Path(__file__).resolve())},limit='Production state helper and RAM models, no actual USB, reset, watchdog or charge current'),indent=2)+'\n')
 print('EVIDENCE',out)
