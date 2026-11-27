@@ -515,6 +515,10 @@ static int charge_ep0_packet(void)
 }
 static void charge_ep0_indone(uint32_t bits)
 {
+ /* A stale endpoint event cannot fault a later CDC opener. The RX setup
+  * path cancels ownership before the next poll; only a current IN frame
+  * owns these completion/error bits. Owned faults still outrank XFRC. */
+ if(!charge_ep0_inflight)return;
  if(bits&(DXEPINT_AHBERR|DXEPINT_TIMEOUT|DXEPINT_EPDISBLD)){
   charge_ep0_inflight=0;charge_ep0_state=CE0_WAIT;i9u_fault(&charge_session,I9U_IO);host_open=0;return;
  }
