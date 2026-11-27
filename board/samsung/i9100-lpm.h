@@ -594,7 +594,10 @@ void i9100_standalone_charge_gate(void)
 #ifdef I9100_PANEL_SLEEP_BUILD
     if(lpm_panel_awake(&panel)){
 #endif
-     lpm_write(0x11c00000U,winmap,saved_map);blanked=0;
+     lpm_write(0x11c00000U,winmap,saved_map);
+     /* An unchanged battery sprite will not schedule a later redraw.
+      * Submit the restored window now so I80 can leave its black frame. */
+     lpm_write(0x11c00000U,0x1a4,3);blanked=0;
      now=lpm_ticks();show_until=now+720000000U;
 #ifdef I9100_PANEL_SLEEP_BUILD
     }
@@ -612,7 +615,10 @@ void i9100_standalone_charge_gate(void)
   }else{pressed=0;denied_press=0;}
   now=lpm_ticks();
   if(!blanked && now>=show_until){
-   lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);blanked=1;
+   lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
+   /* WINMAP is only the requested scanout. I80 retains the visible old
+    * image until a transfer is triggered, even while the loop is alive. */
+   lpm_write(0x11c00000U,0x1a4,3);blanked=1;
 #ifdef I9100_PANEL_SLEEP_BUILD
    if(panel.qualified)(void)i9100_panel_sleep_change(&panel,0);
 #endif
@@ -671,7 +677,7 @@ void i9100_standalone_charge_gate(void)
   (void)lpm_download();i9100_boot_charge_failure(12);return;
  }
 #endif
- if(blanked)lpm_write(0x11c00000U,winmap,saved_map);
+ if(blanked){lpm_write(0x11c00000U,winmap,saved_map);lpm_write(0x11c00000U,0x1a4,3);}
  i9100_lpm_boot_next=0;i9100_lpm_boot_phase=1;
  /* The plain bootstrap supervisor replaces the standalone periodic gate;
   * retaining an enabled comparator without its loop leaves pending IRQ89. */

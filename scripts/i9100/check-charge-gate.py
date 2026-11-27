@@ -79,6 +79,9 @@ static unsigned stop_sequence,last_boot_stage,fault_reports,boot_admission,slow_
 static uint64_t first_key_seen,last_key_seen,unblank_ticks,last_blank_ticks;
 struct I9100BootSource i9100_boot_source;
 static unsigned scenario,draws,late_draws,blanked,last_unblank,remote_issued,stops,reports,usb_calls;
+/* I80 retains the last submitted image. A WINMAP write changes the
+ * requested scanout only; it cannot stand in for a real presentation. */
+static unsigned latched_scanout_black,presentations,blank_presentations,wake_presentations;
 static uint64_t ticks,last_draw_ticks,reset_ticks,action_taken_ticks;static uint32_t fb[480*800];static jmp_buf escaped;
 static unsigned pmu2,pmu3,wait_ticks,panel_mode=0x9c,panel_scan=0x1003,panel_commands;
 static unsigned power_cut_requested;
@@ -98,6 +101,10 @@ static unsigned seconds(void){return (unsigned)(ticks/24000000ULL);}
 static uint32_t lpm_read(unsigned base,unsigned off){
  if(base==0x10060000 && off==0)return 33;
  if(base==0x11000000 && off==0xc44){
+#ifndef I9100_PANEL_SLEEP_BUILD
+  if(seconds()>=33 && seconds()<35 && i9100_charge_render.initial_committed)
+   assert(latched_scanout_black); /* The automatic blank actually reached I80. */
+#endif
   if(scenario==24 && seconds()>=35 && seconds()<38)return 0xfe;
   if(scenario==17 && seconds()>=35 && seconds()<40){if(!first_key_seen)first_key_seen=ticks;return 0x7f;}
   if((scenario==18 && ticks>=35ULL*24000000 && ticks<35ULL*24000000+16800000ULL) ||
@@ -126,7 +133,18 @@ static uint32_t lpm_read(unsigned base,unsigned off){
 }
 static void lpm_write(unsigned base,unsigned off,uint32_t value){
  if(base==0x11c00000){
-  if(off==0x1a4){assert(value==3 && (!blanked || (stops && !i9100_lpm_battery.connected)));return;}
+  if(off==0x1a4){
+   assert(value==3);
+   /* Temporary hiding during the first draw must never be submitted. A
+    * completed black/wake transition is a legitimate I80 presentation. */
+   assert(i9100_charge_render.initial_hidden==i9100_charge_render.initial_committed ||
+     (stops && !i9100_lpm_battery.connected));
+   presentations++;
+   if(blanked)blank_presentations++;
+   else if(latched_scanout_black)wake_presentations++;
+   latched_scanout_black=!!blanked;
+   return;
+  }
   assert(off==0x188);blanked=value&0x1000000;
   if(!blanked){last_unblank=seconds();unblank_ticks=ticks;}else last_blank_ticks=ticks;
   return;
@@ -265,6 +283,10 @@ static int lpm_download(void){if(!lpm_prepare_download())return 0;reset_ticks=ti
 static int lpm_screen_bind(struct i9100_charge_screen*s,unsigned*w){s->pixels=fb;s->bytes=sizeof(fb);s->stride=1920;s->bpp=32;*w=2;return 1;}
 static int wrapped_draw(const struct i9100_charge_screen*s,unsigned valid,unsigned percent,unsigned connected,unsigned charging,int reason,unsigned full,unsigned frame){
  assert(!!blanked==(i9100_charge_previous_buffer==0));if(draws)assert(ticks-last_draw_ticks>=24000000ULL);last_draw_ticks=ticks;draws++;
+#ifndef I9100_PANEL_SLEEP_BUILD
+ if(i9100_charge_previous_buffer && last_unblank>=35)
+  assert(!latched_scanout_black); /* An unchanged sprite must still wake. */
+#endif
  if(seconds()>=30 && seconds()<35)late_draws++;
  return i9100_charge_draw(s,valid,percent,connected,charging,reason,full,frame);
 }
@@ -318,6 +340,7 @@ int main(int argc,char **argv){
 #endif
   panel_mode=0x9c;panel_scan=0x1003;panel_commands=0;
   ticks=action_taken_ticks=draws=late_draws=blanked=last_unblank=remote_issued=stops=reports=usb_calls=pmu2=pmu3=wait_ticks=0;i9100_boot_source.flags=1;i9100_charge_renderer_reset();
+  latched_scanout_black=presentations=blank_presentations=wake_presentations=0;
   i9100_lpm_boot_active=i9100_lpm_boot_owned=i9100_lpm_resume_charge=i9100_lpm_boot_in_service=i9100_lpm_boot_polls=0;
   i9100_lpm_boot_fault=i9100_lpm_fault_phase=0;
   i9100_lpm_download_attempts=i9100_lpm_download_denied=i9100_lpm_download_confirmed=0;
@@ -363,7 +386,9 @@ int main(int argc,char **argv){
     );FILE *saved=fopen(output,"wb");assert(saved && fwrite(record,1,128,saved)==128);fclose(saved);
    }
   }
-  if(scenario==1){assert(result==1 && ticks>=37ULL*24000000 && last_unblank==35);assert(pmu2==0x12345678 && pmu3==0x12345670 && stops==1);}
+  if(scenario==1){assert(result==1 && ticks>=37ULL*24000000 && last_unblank==35);assert(pmu2==0x12345678 && pmu3==0x12345670 && stops==1);
+   assert(presentations && blank_presentations && wake_presentations && !latched_scanout_black);
+  }
   if(scenario==2){assert(result==1 && ticks>=35ULL*24000000+12000000ULL && pmu3==0x12345670 && stops==1);}
   if(scenario==3){assert(result==2 && reset_ticks>=35ULL*24000000+12000000ULL && !pmu3);}
   if(scenario==4){assert(result==4 && !stops && !pmu2 && !pmu3);}
@@ -430,7 +455,7 @@ int main(int argc,char **argv){
   if(result==2)assert(stops==1 && i9100_lpm_download_confirmed==1 && !i9100_lpm_boot_active);
   fprintf(stderr,"SCENARIO %u done\n",scenario);fflush(stderr);
  }
- puts("PASS production charger startup/failure and Power timing: persistent IO, fresh two-second hold, thirty-second short wake, final checked stop, low/failed-stop hold, fault logs/download/unplug and ACK grace");
+ puts("PASS production charger startup/failure and Power timing: I80-latched automatic black and unchanged-sprite wake, persistent IO, fresh two-second hold, thirty-second short wake, final checked stop, low/failed-stop hold, fault logs/download/unplug and ACK grace");
 }
 '''
 for variant in ('legacy','panel'):
@@ -448,4 +473,4 @@ print('EVIDENCE',out,flush=True)
 (out/'result.json').write_text(json.dumps(dict(result='PASS',hardware=False,
  source_sha256={name:hashlib.sha256((repo/name).read_bytes()).hexdigest() for name in
  ('board/samsung/i9100-lpm.h','scripts/i9100/check-charge-gate.py')},
- scope='Actual production gate and checked-stop recovery; USB/keys/power/clock are models, no physical reset or current'),indent=2)+'\n')
+ scope='Actual production gate, draw and checked-stop recovery; requested WINMAP and I80-latched scanout are separate; USB/keys/power/clock remain models, no physical display/reset/current claim'),indent=2)+'\n')
