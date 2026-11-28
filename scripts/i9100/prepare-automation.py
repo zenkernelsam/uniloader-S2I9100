@@ -38,6 +38,7 @@ parser.add_argument('--standalone-charge', action='store_true')
 parser.add_argument('--charge-usb-timeout',type=int,default=0,help='Opt-in diagnostic USB stall recovery, 120..600 seconds')
 parser.add_argument('--charge-art',type=Path,help='Local iOS6 sprite pack for the standalone charger')
 parser.add_argument('--reboot-download-fallback', action='store_true')
+parser.add_argument('--wdt-reboot-test',action='store_true')
 parser.add_argument('--tcc-development', action='store_true')
 parser.add_argument('--mdns-development', action='store_true')
 parser.add_argument('--assets-development', action='store_true')
@@ -97,6 +98,8 @@ if args.charge_art and not args.standalone_charge:
     parser.error('--charge-art requires --standalone-charge')
 if args.charge_usb_timeout and (not args.standalone_charge or not 120<=args.charge_usb_timeout<=600):
     parser.error('--charge-usb-timeout requires standalone charge and 120..600 seconds')
+if args.wdt_reboot_test and not args.reboot_download_fallback:
+    parser.error('--wdt-reboot-test requires --reboot-download-fallback')
 xnu = repo.parent / 'xnu-S2I9100'
 label = 'control-' + datetime.now().strftime('%Y%m%d-%H%M%S')
 kernel = xnu / 'out/automation' / label
@@ -157,6 +160,7 @@ subprocess.run([sys.executable, repo / 'scripts/i9100/package-oneshot.py', '--ke
                 *(['--charge-usb-timeout',str(args.charge_usb_timeout)] if args.charge_usb_timeout else []),
                 *(['--charge-art',args.charge_art] if args.charge_art else []),
                 *(['--reboot-download-fallback'] if args.reboot_download_fallback else []),
+                *(['--wdt-reboot-test'] if args.wdt_reboot_test else []),
                 *(['--tcc-development'] if args.tcc_development else []),
                 *(['--mdns-development'] if args.mdns_development else []),
                 *(['--assets-development'] if args.assets_development else []),

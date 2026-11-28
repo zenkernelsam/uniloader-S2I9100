@@ -63,6 +63,7 @@ def main():
     parser.add_argument('--charge-art',type=Path,help='Local extracted iOS6 battery sprite pack for standalone charging')
     parser.add_argument('--reboot-download-fallback', action='store_true',
                         help='Recover normal iOS reboot requests into Download after filesystem shutdown')
+    parser.add_argument('--wdt-reboot-test',action='store_true',help='Opt-in hardware watchdog Download route test; ordinary reboot is unchanged by default')
     parser.add_argument('--tcc-development', action='store_true',
                         help='Explicit unconfined tccd initialization when no Sandbox policy exists')
     parser.add_argument('--mdns-development', action='store_true',
@@ -150,6 +151,8 @@ def main():
         art_record=dict(path=str(args.charge_art.relative_to(loader.parent)),bytes=len(art_bytes),sha256=sha(args.charge_art))
     if args.reboot_download_fallback and not args.control:
         parser.error('--reboot-download-fallback requires --control')
+    if args.wdt_reboot_test and (not args.reboot_download_fallback or args.control_bootargs_only):
+        parser.error('--wdt-reboot-test requires real control and --reboot-download-fallback')
     if args.tcc_development and not args.control:
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
@@ -233,6 +236,8 @@ def main():
         raise RuntimeError('Kernel lacks immutable VirtualAudio event capability')
     if args.reboot_download_fallback and b'i9100rebootdownload\0' not in raw_data:
         raise RuntimeError('Kernel lacks the i9100 PE reboot recovery capability')
+    if args.wdt_reboot_test and b'i9100wdtreboottest\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit watchdog reboot-test capability')
     if args.tcc_development and b'i9100tccdev\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit tccd development capability')
     if args.mdns_development and b'i9100mdnsdev\0' not in raw_data:
@@ -309,6 +314,7 @@ def main():
         *(['--charge-usb-timeout',str(args.charge_usb_timeout)] if args.charge_usb_timeout else []),
         *(['--charge-art',args.charge_art] if args.charge_art else []),
         *(['--reboot-download-fallback'] if args.reboot_download_fallback else []),
+        *(['--wdt-reboot-test'] if args.wdt_reboot_test else []),
         *(['--tcc-development'] if args.tcc_development else []),
         *(['--mdns-development'] if args.mdns_development else []),
         *(['--assets-development'] if args.assets_development else []),
@@ -348,6 +354,7 @@ def main():
     assert (b'i9100vafileevents=1' in data)==args.va_file_events
     if args.reboot_download_fallback:
         assert b'i9100rebootdownload=1' in data
+    assert (b'i9100wdtreboottest=1' in data)==args.wdt_reboot_test
     if args.tcc_development:
         assert b'i9100tccdev=1' in data
     if args.mdns_development:
@@ -481,6 +488,7 @@ def main():
         'standalone_charge_control_version': 2 if args.standalone_charge and b'I9CHC2 READY ' in data else None,
         'standalone_charge_control_tag': charger_tag,
         'reboot_download_fallback': args.reboot_download_fallback,
+        'watchdog_reboot_test': args.wdt_reboot_test,
         'tcc_development_unconfined': args.tcc_development,
         'mdns_development_unconfined': args.mdns_development,
         'assets_development_photodata_query': args.assets_development,

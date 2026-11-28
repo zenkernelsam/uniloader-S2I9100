@@ -56,6 +56,7 @@ def main():
     parser.add_argument('--charge-usb-timeout',type=int,default=0,help='Default-off diagnostic USB stall recovery, 120..600 seconds')
     parser.add_argument('--charge-art',type=Path,help='Qualified local iOS6 battery sprite pack in project assets')
     parser.add_argument('--reboot-download-fallback', action='store_true')
+    parser.add_argument('--wdt-reboot-test',action='store_true')
     parser.add_argument('--tcc-development', action='store_true')
     parser.add_argument('--mdns-development', action='store_true')
     parser.add_argument('--assets-development', action='store_true')
@@ -148,6 +149,8 @@ def main():
             parser.error('Charging artwork must be a local project assets file')
     if args.reboot_download_fallback and not args.control:
         parser.error('--reboot-download-fallback requires --control')
+    if args.wdt_reboot_test and not args.reboot_download_fallback:
+        parser.error('--wdt-reboot-test requires --reboot-download-fallback')
     if args.tcc_development and not args.control:
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
@@ -264,6 +267,8 @@ def main():
                 command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.reboot_download_fallback:
                 command.append('-DI9100_REBOOT_DOWNLOAD_BUILD=1')
+            if args.wdt_reboot_test:
+                command.append('-DI9100_WDT_REBOOT_TEST_BUILD=1')
             if args.tcc_development:
                 command.append('-DI9100_TCC_DEVELOPMENT_BUILD=1')
             if args.mdns_development:
