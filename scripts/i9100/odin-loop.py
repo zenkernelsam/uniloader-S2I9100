@@ -64,10 +64,17 @@ def image_check(path):
     size = path.stat().st_size
     require(0x30 <= size < 8 * 1024 * 1024, 'KERNEL image size outside whitelist')
     with path.open('rb') as f:
-        header = f.read(0x30)
-    magic, begin, end = struct.unpack_from('<III', header, 0x24)
+        data = f.read(8 * 1024 * 1024)
+    require(len(data) == size, 'KERNEL image changed during validation')
+    magic, begin, end = struct.unpack_from('<III', data, 0x24)
     require((magic, begin, end) == (0x016f2818, 0x40008000, 0x40008000 + size),
             'Expected raw i9100 zImage; tar/PIT/other images are not accepted')
+    # The WDT experiment returned to CHG instead of Download on real hardware.
+    # Check the embedded bootargs, including old snapshots without a manifest,
+    # before creating a plan, taking host.lock or consuming started.json.
+    wdt = re.findall(rb'\bi9100wdtreboottest=([^\s\x00]*)', data)
+    require(all(value == b'0' for value in wdt),
+            'Unqualified watchdog Download experiment; ordinary iteration rejects this KERNEL image')
 
 
 def normalize_location(value):
@@ -246,6 +253,8 @@ def create_plan(args):
     image = confined(args.image, REPO / 'out')
     image_check(image)
     manifest = json.loads(image.with_name('manifest.json').read_text())
+    require(manifest.get('watchdog_reboot_test', False) is False,
+            'Unqualified watchdog Download experiment; package is not an ordinary iteration candidate')
     if not args.diagnostic:
         require(manifest.get('serial_control') is True, 'Use a control-enabled package or explicitly --diagnostic')
     else:

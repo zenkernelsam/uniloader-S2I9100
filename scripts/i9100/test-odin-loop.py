@@ -195,6 +195,75 @@ class Tests(unittest.TestCase):
         data[0x24] ^= 1; path.write_bytes(data)
         with self.assertRaises(ValueError): o.image_check(path)
 
+    def release_fixture(self, bootarg):
+        import struct
+        folder = BASE / ('release-' + uuid.uuid4().hex[:8])
+        folder.mkdir()
+        data = bytearray(256)
+        struct.pack_into('<III', data, 0x24, 0x016f2818, 0x40008000, 0x40008100)
+        text = ('i9100build=0123456789abcdef ' + bootarg).encode() + b'\0'
+        data[64:64+len(text)] = text
+        image = folder / 'zImage'
+        image.write_bytes(data)
+        return image
+
+    def test_normal_and_explicit_zero_watchdog_images_remain_accepted(self):
+        for bootarg in ('', 'i9100wdtreboottest=0', 'i9100rebootdownload=1'):
+            with self.subTest(bootarg=bootarg):
+                o.image_check(self.release_fixture(bootarg))
+
+    def test_watchdog_release_guard_precedes_plan_creation_in_all_validation_modes(self):
+        import argparse
+        for bootarg in ('i9100wdtreboottest=1', 'i9100wdtreboottest=2',
+                        'i9100wdtreboottest=1 i9100wdtreboottest=0'):
+            for diagnostic, maintenance in ((False, False), (True, False), (False, True)):
+                with self.subTest(bootarg=bootarg, diagnostic=diagnostic, maintenance=maintenance):
+                    image = self.release_fixture(bootarg)
+                    # A false/stale manifest cannot authorize the actual test bootargs.
+                    image.with_name('manifest.json').write_text('{"watchdog_reboot_test": false}')
+                    args = argparse.Namespace(image=image, diagnostic=diagnostic, maintenance=maintenance)
+                    plans = set(o.OUT.glob('plan-*/plan.json'))
+                    with patch.object(o.shutil, 'copyfile') as copied, patch.object(o, 'save') as saved:
+                        with self.assertRaisesRegex(ValueError, 'Unqualified watchdog Download experiment'):
+                            o.create_plan(args)
+                    copied.assert_not_called()
+                    saved.assert_not_called()
+                    self.assertEqual(set(o.OUT.glob('plan-*/plan.json')), plans)
+
+    def test_watchdog_legacy_snapshot_stops_before_device_lock_or_consumption(self):
+        image = self.release_fixture('i9100wdtreboottest=1')
+        folder = image.parent
+        for name in ('rawcom.exe', 'heimdall.exe', *o.DLLS):
+            (folder / name).write_bytes(('inert offline fixture ' + name).encode())
+        data = dict(schema=5, partition='KERNEL', validation='control', root_status_protocol=True,
+                    capture_seconds=1, boot_settle_seconds=30, shutdown_wait_seconds=30,
+                    control_tag='0123456789abcdef', profile=PROFILE,
+                    files={name: o.sha(folder / name) for name in ('zImage', 'rawcom.exe', 'heimdall.exe', *o.DLLS)})
+        path = folder / 'plan.json'
+        o.save(path, data)
+        for mode in ('bootstrap', 'cycle', 'reboot-only', 'verify-only'):
+            argv = ['odin-loop.py', 'execute', '--plan', str(path), '--approve-plan', o.sha(path),
+                    '--mode', mode, '--confirm-kernel', data['files']['zImage']]
+            with self.subTest(mode=mode), patch.object(sys, 'argv', argv), \
+                    patch.object(o, 'HEIMDALL_SHA', data['files']['heimdall.exe']), \
+                    patch.object(o, 'host_lock') as locked, patch.object(o, 'immutable_snapshots') as frozen, \
+                    patch.object(o, 'Host') as host, patch.object(o, 'save') as saved, patch.object(o, 'cycle') as cycled:
+                with self.assertRaisesRegex(ValueError, 'Unqualified watchdog Download experiment'):
+                    o.main()
+                for operation in (locked, frozen, host, saved, cycled):
+                    operation.assert_not_called()
+                self.assertFalse((folder / 'started.json').exists())
+
+    def test_watchdog_manifest_alone_cannot_enter_release_plan(self):
+        import argparse
+        image = self.release_fixture('i9100wdtreboottest=0')
+        image.with_name('manifest.json').write_text('{"watchdog_reboot_test": true}')
+        with patch.object(o.shutil, 'copyfile') as copied, patch.object(o, 'save') as saved:
+            with self.assertRaisesRegex(ValueError, 'Unqualified watchdog Download experiment'):
+                o.create_plan(argparse.Namespace(image=image))
+        copied.assert_not_called()
+        saved.assert_not_called()
+
     def test_consumed_plan_cannot_restart(self):
         path = BASE/'started.json'
         o.save(path, {'fixture':True})
