@@ -29,17 +29,28 @@ int main(void){
  i9u_setup(&s);i9u_status_done(&s,3ULL*sec);assert(!s.opened);
  i9u_dtr(&s,1,4ULL*sec);i9u_status_done(&s,5ULL*sec);
  assert(s.opened&&s.had_open&&s.ready_pending&&s.report_pending);
- i9u_in_start(&s,6ULL*sec);assert(!i9u_poll_deadline(&s,185ULL*sec));
- i9u_in_done(&s);assert(!i9u_poll_deadline(&s,1000000ULL*sec));
+ i9u_ready_queued(&s,47);i9u_in_start(&s,6ULL*sec);
+ assert(!i9u_poll_deadline(&s,184ULL*sec));
+ i9u_in_done(&s);i9u_ready_completed(&s,47);
+ assert(s.had_ready&&!i9u_poll_deadline(&s,1000000ULL*sec));
  i9u_in_start(&s,1000001ULL*sec);
  assert(i9u_poll_deadline(&s,1000181ULL*sec)==I9U_IN_STALL);
  assert(i9u_take_recovery(&s)==I9U_IN_STALL&&!i9u_take_recovery(&s));
  assert(i9u_init(&s,180));i9u_configure(&s,1,sec);i9u_setup(&s);
  i9u_dtr(&s,1,2ULL*sec);i9u_status_done(&s,3ULL*sec);
+ i9u_ready_queued(&s,47);i9u_in_start(&s,3ULL*sec);i9u_in_done(&s);i9u_ready_completed(&s,47);
  i9u_setup(&s);i9u_dtr(&s,0,4ULL*sec);i9u_status_done(&s,5ULL*sec);
  assert(!s.opened&&!i9u_poll_deadline(&s,1000000ULL*sec));
  i9u_setup(&s);i9u_dtr(&s,1,1000001ULL*sec);
  assert(i9u_poll_deadline(&s,1000181ULL*sec)==I9U_CONTROL_STALL);
+ assert(i9u_init(&s,180));i9u_configure(&s,1,sec);i9u_setup(&s);
+ i9u_dtr(&s,1,2ULL*sec);i9u_status_done(&s,3ULL*sec);
+ assert(!i9u_poll_deadline(&s,182ULL*sec));
+ i9u_ready_queued(&s,47);assert(!s.had_ready);
+ i9u_setup(&s);i9u_dtr(&s,0,4ULL*sec);i9u_status_done(&s,5ULL*sec);
+ i9u_reset_link(&s);i9u_configure(&s,1,180ULL*sec);
+ assert(s.ready_at==3ULL*sec && s.ready_owed && i9u_poll_deadline(&s,183ULL*sec)==I9U_IN_STALL);
+ assert(i9u_take_recovery(&s)==I9U_IN_STALL&&!i9u_take_recovery(&s));
  assert(i9u_init(&s,180));i9u_configure(&s,1,sec);
  assert(i9u_poll_deadline(&s,sec-1)==I9U_CLOCK);
  uint32_t page[1024],words[32]={I9U_TRACE_MAGIC,1,128,1};
@@ -49,7 +60,7 @@ int main(void){
  i9u_trace_publish(page+I9U_TRACE_FAULT_OFFSET/4,words);
  assert(page[I9U_TRACE_LIVE_OFFSET/4+3]==1 && page[I9U_TRACE_FAULT_OFFSET/4+3]==2);
  for(unsigned n=0;n<1024;n++)if(!((n>=0xc0&&n<0xe0)||(n>=0x100&&n<0x120)))assert(page[n]==0xa5a5a5a5);
- puts("PASS default-off, real status gating, deadlines without reset extension, one recovery lease and panic/epoch RAM isolation");
+ puts("PASS default-off, real status/READY gating, first payload deadlines without reset/close extension, one recovery lease and panic/epoch RAM isolation");
 }
 '''
 (out/'check.c').write_text(source)

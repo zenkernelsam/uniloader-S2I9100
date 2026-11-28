@@ -741,6 +741,16 @@ static void ep1_kick(void)
 	n = (tx_head - tx_tail) & (TXRING - 1);
     unsigned limit=charge_identity?sizeof(pkt):64U;
 	if (n > limit)n=limit;
+
+ if(charge_identity && charge_session.ready_queued){
+  /* End at the READY byte target, before later status logs. Every chunk
+   * is short at either bus speed so usbser need not wait for a later
+   * report to complete its read, even with a full background queue. */
+  unsigned remaining=charge_session.ready_target-tx_drained_total;
+  if(remaining>=0x80000000U)return;
+  if(n>remaining)n=remaining;
+  if(n>=bulk_mps)n=bulk_mps-1U;
+ }
 	if (n > space * 4)
 		n = space * 4;
 	if (!n)
@@ -802,6 +812,7 @@ static void charge_ep1_complete(uint32_t ei)
  }
  ep1_busy=0;tx_completed_total=ep1_transfer_total;
  i9u_in_done(&charge_session);
+ i9u_ready_completed(&charge_session,tx_completed_total);
  if(charge_control.action && !charge_control.leased &&
     tx_completed_total-charge_control.reply_target<0x80000000U)
   charge_action_ready=1;
@@ -851,7 +862,9 @@ static void charge_open_ready(void)
   charge_session.discarded_bytes+=discarded;if(discarded)charge_log_dropped++;
   tx_head=tx_tail=0;tx_written_total=tx_drained_total=tx_completed_total=ep1_transfer_total=0;
  }
- char line[64];i9100_chg_ready(line,I9100_CONTROL_TAG,I9100_CHARGER_TAG);ring_push(line);
+ char line[64];unsigned length=i9100_chg_ready(line,I9100_CONTROL_TAG,I9100_CHARGER_TAG);
+ if(((tx_tail-tx_head-1U)&(TXRING-1U))<length)return;
+ ring_push(line);i9u_ready_queued(&charge_session,tx_written_total);
  charge_session.ready_pending=0;charge_trace_publish(1);
 }
 

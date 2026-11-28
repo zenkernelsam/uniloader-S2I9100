@@ -110,6 +110,7 @@ int main(int argc,char **argv){
  assert(i9u_poll_deadline(&s,181*sec)==I9U_NO_OPEN); /* Late enumeration cannot buy another 180s. */
  assert(i9u_init(&s,180));assert(!i9u_poll_deadline(&s,sec));
  i9u_configure(&s,1,2*sec);i9u_setup(&s);i9u_dtr(&s,1,3*sec);i9u_status_done(&s,4*sec);
+ i9u_ready_queued(&s,47);i9u_in_start(&s,4*sec);i9u_in_done(&s);i9u_ready_completed(&s,47);
  assert(s.opened && !i9u_poll_deadline(&s,1000000*sec));
  assert(i9u_init(&s,0));assert(!i9u_poll_deadline(&s,sec));
  i9u_reset_link(&s);assert(!i9u_poll_deadline(&s,1000000*sec) && !i9u_take_recovery(&s));
