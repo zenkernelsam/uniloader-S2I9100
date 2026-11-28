@@ -281,6 +281,9 @@ def main():
                 command.append('-DI9100_PANIC_TEST_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
+            if args.control:
+                command.append('-DI9100_CONTROL_TAG="'+args.control_tag+'"')
+                command.append('-DI9100_CHARGER_TAG="'+args.charger_tag+'"')
             if args.panel_sleep:command.append('-DI9100_PANEL_SLEEP_BUILD=1')
             if args.charge_art:command.append('-DI9100_CHARGE_ART_BLOB="'+str(args.charge_art)+'"')
             # The old captured command has no optimization. Visible DRAM

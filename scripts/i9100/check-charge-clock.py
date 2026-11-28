@@ -22,6 +22,10 @@ static void writel(uint32_t,void *);
 void usbcdc_poll(void);
 int usbcdc4210_init(void);
 static jmp_buf escaped;
+static uint32_t retained_page[1024];
+#define I9100_CHARGE_CLOCK_RETAIN_PAGE retained_page
+#define I9100_CONTROL_TAG "0123456789abcdef"
+#define I9100_CHARGER_TAG "fedcba9876543210"
 #define CONFIG_EXYNOS_CDCACM4210 1
 #define CONFIG_SAMSUNG_I9100 1
 #define I9100_STANDALONE_CHARGE_BUILD 1
@@ -117,6 +121,8 @@ static void reset(void){
  gpio0[0x44U/4U]=0xc0U;gpio0[0x104U/4U]=14;gpio1[0xc44U/4U]=gpio1[0xc64U/4U]=0xffU;
  fimd[0x28U/4U]=1U; /* Invalid framebuffer binding; no host pointer is rendered. */
  memset(&i9100_lpm_clock,0,sizeof(i9100_lpm_clock));memset((void*)i9100_lpm_clock_fault_diag,0,sizeof(i9100_lpm_clock_fault_diag));
+ memset(retained_page,0,sizeof(retained_page));memset(&i9100_lpm_clock_retained,0,sizeof(i9100_lpm_clock_retained));
+ i9100_lpm_clock_retain_attempted=i9100_lpm_clock_retain_owned=i9100_lpm_clock_retain_outcome=i9100_lpm_clock_retain_pair=0;
  memset(&i9100_lpm_battery,0,sizeof(i9100_lpm_battery));memset(&i9100_lpm_boot_gate,0,sizeof(i9100_lpm_boot_gate));
  memset((void*)i9100_rtc_reset_init_diag,0,sizeof(i9100_rtc_reset_init_diag));i9100_rtc_reset_init_diag[0]=1;
  i9100_lpm_boot_active=i9100_lpm_boot_owned=i9100_lpm_resume_charge=i9100_lpm_boot_in_service=0;

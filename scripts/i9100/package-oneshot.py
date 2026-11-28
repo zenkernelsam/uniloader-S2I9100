@@ -334,6 +334,7 @@ def main():
     data = (output/'zImage').read_bytes()
     if charger_tag:
         assert b'I9CHC2 READY ' in data and (charger_tag+'\0').encode() in data
+        assert ('I9CLK1 '+sha(kernel)[:16]+' '+charger_tag+'\0').encode() in data,'Clock record producer tag was not compiled into the actual board'
         assert all(sha(loader/name)==value for name,value in charger_sources.items()),'Charger source changed during packaging'
     assert struct.unpack_from('<I', data, 0x24)[0] == 0x016f2818
     assert struct.unpack_from('<I', data, 0x28)[0] == 0x40008000
@@ -479,6 +480,10 @@ def main():
         'standalone_charge_wfi_enabled': False,
         'standalone_charge_endpoint_poll_version': 1 if args.standalone_charge else 0,
         'standalone_charge_session_version': 1 if args.standalone_charge else 0,
+        'standalone_charge_clock_ring_version': 1 if args.standalone_charge and charger_tag else None,
+        'standalone_charge_clock_fault_offsets': [0x500+n*0x100 for n in range(4)] if args.standalone_charge else None,
+        'standalone_charge_clock_outcome_offsets': [0x580+n*0x100 for n in range(4)] if args.standalone_charge else None,
+        'standalone_charge_clock_kernel_export': b'_i9100_previous_charge_clock_diag\0' in raw_data,
         'standalone_charge_usb_timeout_seconds': args.charge_usb_timeout,
         'standalone_charge_usb_trace_offsets': [0x300,0x400] if args.standalone_charge else None,
         'standalone_charge_first_packet_liveness': args.standalone_charge,

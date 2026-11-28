@@ -15,6 +15,7 @@ static int lpm_power_delay_checked(struct i9100_power_hw *,unsigned);
 #include "charge/i9100_power_bus.c"
 #undef I9100_POWER_DELAY_CHECKED
 #include "i9100-charge-clock.h"
+#include <main/i9100-charge-clock-record.h>
 #include "charge/i9100_charge_epoch.h"
 static void lpm_charge_render_progress(void);
 #define I9100_CHARGE_RENDER_PROGRESS() lpm_charge_render_progress()
@@ -60,6 +61,21 @@ static unsigned i9100_lpm_timer_delivery,i9100_lpm_timer_probe;
 static unsigned i9100_lpm_timer_waits,i9100_lpm_timer_acks;
 static struct i9100_charge_clock i9100_lpm_clock;
 static unsigned i9100_lpm_clock_stop_attempted,i9100_lpm_clock_stop_result;
+static unsigned i9100_lpm_clock_retain_attempted,i9100_lpm_clock_retain_owned,i9100_lpm_clock_retain_outcome;
+static unsigned i9100_lpm_clock_retain_pair;
+static struct I9100ChargeClockRecord i9100_lpm_clock_retained;
+#ifndef I9100_CHARGE_CLOCK_RETAIN_PAGE
+#define I9100_CHARGE_CLOCK_RETAIN_PAGE ((volatile uint32_t *)0x7ffe0000U)
+#endif
+#ifndef I9100_CONTROL_TAG
+#define I9100_CONTROL_TAG "0000000000000000"
+#endif
+#ifndef I9100_CHARGER_TAG
+#define I9100_CHARGER_TAG "0000000000000000"
+#endif
+typedef char I9ClockKernelTagSize[(sizeof(I9100_CONTROL_TAG)==17U)?1:-1];
+typedef char I9ClockLoaderTagSize[(sizeof(I9100_CHARGER_TAG)==17U)?1:-1];
+const char i9100_lpm_clock_source_marker[]="I9CLK1 " I9100_CONTROL_TAG " " I9100_CHARGER_TAG;
 /* Runtime diagnostics only. This BSS record is not a retained boot log. */
 volatile uint32_t i9100_lpm_clock_fault_diag[16];
 const uint32_t i9100_lpm_clock_policy_version=1;
@@ -79,10 +95,53 @@ static void lpm_write(unsigned base,unsigned off,uint32_t value)
 static uint32_t lpm_clock_read(void *cookie,unsigned off)
 {(void)cookie;return lpm_read(0x10050000U,off);}
 static unsigned lpm_clock_failed(void){return i9100_lpm_clock.fault;}
+static void lpm_clock_retain_start(void)
+{
+#ifdef I9100_STANDALONE_CHARGE_BUILD
+ if(!lpm_clock_failed() || i9100_lpm_clock_retain_attempted)return;
+ i9100_lpm_clock_retain_attempted=1;
+ uint32_t sequence=0;
+ if(!i9cr_select(I9100_CHARGE_CLOCK_RETAIN_PAGE,&i9100_lpm_clock_retain_pair,&sequence))return;
+ struct I9100ChargeClockRecord *r=&i9100_lpm_clock_retained;memset(r,0,sizeof(*r));
+ r->magic=I9CR_MAGIC;r->version=1;r->bytes=I9CR_BYTES;r->sequence=sequence;
+ r->flags=i9100_lpm_clock_retain_pair<<I9CR_SLOT_SHIFT;
+ memcpy(r->kernel_tag,I9100_CONTROL_TAG,16);memcpy(r->charger_tag,I9100_CHARGER_TAG,16);
+ if(i9cr_tag(r->kernel_tag) && i9cr_tag(r->charger_tag))r->flags|=I9CR_SOURCE;
+ r->fault=i9100_lpm_clock.fault;r->phase=i9100_lpm_boot_phase;r->policy_polls=i9100_lpm_boot_polls;
+ r->last_low=(uint32_t)i9100_lpm_clock.last;r->last_high=(uint32_t)(i9100_lpm_clock.last>>32);
+ r->observed_low=(uint32_t)i9100_lpm_clock.observed;r->observed_high=(uint32_t)(i9100_lpm_clock.observed>>32);
+ r->delay_us=i9100_lpm_clock.last_delay_us;r->clock_reads=i9100_lpm_clock.reads;r->same_reads=i9100_lpm_clock.same_reads;
+ r->sample_valid=i9100_lpm_battery.valid;r->sample_enabled=i9100_lpm_battery.enabled;
+ r->stop_uncertain=i9100_lpm_battery.stop_uncertain;
+ r->revision=i9100_lpm_battery.io.pmic_read && i9100_lpm_battery.revision<=15U?i9100_lpm_battery.revision:0xffffffffU;
+ r->boot_mode=(i9100_boot_source.flags&2U)?i9100_boot_source.sboot_mode:0xffffffffU;
+ r->checksum=i9cr_checksum(r);
+ /* Evict only the oldest ring pair. Invalidate its old outcome before
+  * publishing the new fault; the other three faults remain untouched. */
+ I9100_CHARGE_CLOCK_RETAIN_PAGE[i9cr_word_offset(i9100_lpm_clock_retain_pair,1)]=0;
+ LPM_BARRIER();
+ i9100_lpm_clock_retain_owned=i9cr_store(I9100_CHARGE_CLOCK_RETAIN_PAGE,i9100_lpm_clock_retain_pair,0,r);
+#endif
+}
+static void lpm_clock_retain_stop(void)
+{
+#ifdef I9100_STANDALONE_CHARGE_BUILD
+ if(!i9100_lpm_clock_retain_owned || i9100_lpm_clock_retain_outcome || !i9100_lpm_clock_stop_attempted)return;
+ struct I9100ChargeClockRecord current;
+ if(!i9cr_load(I9100_CHARGE_CLOCK_RETAIN_PAGE,i9100_lpm_clock_retain_pair,0,&current) ||
+    memcmp(&current,&i9100_lpm_clock_retained,sizeof(current)))return;
+ struct I9100ChargeClockRecord result;
+ memcpy(&result,&current,sizeof(result));
+ result.flags|=I9CR_OUTCOME;result.stop_attempted=1;result.stop_result=i9100_lpm_clock_stop_result;
+ result.stop_uncertain=i9100_lpm_battery.stop_uncertain;result.fault_checksum=current.checksum;
+ result.checksum=i9cr_checksum(&result);
+ i9100_lpm_clock_retain_outcome=i9cr_store(I9100_CHARGE_CLOCK_RETAIN_PAGE,i9100_lpm_clock_retain_pair,1,&result);
+#endif
+}
 static uint64_t lpm_ticks(void)
 {
  uint64_t now=0;
- if(!i9c_ticks(&i9100_lpm_clock,lpm_clock_read,0,&now))return 0;
+ if(!i9c_ticks(&i9100_lpm_clock,lpm_clock_read,0,&now)){lpm_clock_retain_start();return 0;}
  return now;
 }
 static int lpm_mct_write(unsigned off,uint32_t value,uint32_t mask)
@@ -94,16 +153,21 @@ static int lpm_mct_write(unsigned off,uint32_t value,uint32_t mask)
 }
 static void lpm_delay(void *cookie,unsigned us)
 {
- (void)cookie;(void)i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us);
+ (void)cookie;
+ if(!i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us))lpm_clock_retain_start();
 }
 static int lpm_power_delay_checked(struct i9100_power_hw *hw,unsigned us)
-{(void)hw;return i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us);}
+{
+ (void)hw;int ok=i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us);
+ if(!ok)lpm_clock_retain_start();return ok;
+}
 static uint64_t lpm_now(void *cookie)
 {(void)cookie;return (lpm_ticks()/24U)*1000U;}
 #ifdef I9100_STANDALONE_CHARGE_BUILD
 static void lpm_clock_hold(unsigned policy_stopped)
 {
  if(!lpm_clock_failed())return;
+ lpm_clock_retain_start();
  if(!i9100_lpm_clock_fault_diag[0]){
   const unsigned fields[16]={0x434b3949U,1,64,i9100_lpm_clock.fault,
    i9100_lpm_boot_phase,i9100_lpm_boot_polls,(unsigned)i9100_lpm_clock.last,
@@ -128,6 +192,7 @@ static void lpm_clock_hold(unsigned policy_stopped)
  }
  i9100_lpm_clock_fault_diag[14]=i9100_lpm_clock_stop_attempted;
  i9100_lpm_clock_fault_diag[15]=i9100_lpm_clock_stop_result;
+ lpm_clock_retain_stop();
 #if defined(CONFIG_EXYNOS_CDCACM4210)
  extern void usbcdc4210_charge_set_boot_ready(unsigned);
  usbcdc4210_charge_set_boot_ready(0);
