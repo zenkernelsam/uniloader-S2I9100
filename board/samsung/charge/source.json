@@ -1,21 +1,21 @@
 {
-  "commit": "c0197e3",
-  "purpose": "Portable U1 charging policy and bounded hardware IO; same thermal and deadline guards",
+  "commit": "ccbd89a20e70b47d6228ad85fd02d9d91779d0cb",
+  "purpose": "Exact U1 library mirror; standalone may bind checked delays without changing the native ABI or default loaded code; thermal and charging deadlines preserved",
   "files": [
     {
       "file": "i9100_power.h",
       "source": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_power.h",
-      "sha256": "9c3e53b6686d97fd43f2a6e85a8379f7cf48875ab67e4cc1f60a596817b6cc7b"
+      "sha256": "08ccd4945bcc196dd29c17b51c004f2f861c009d0f455da3e4c9ee39457382c5"
     },
     {
       "file": "i9100_power.c",
       "source": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_power.c",
-      "sha256": "7edbdc896690e533514965fd674f227ca3969b137294d9b0b03b4cd460a550a5"
+      "sha256": "517e96df3f0fcd8d1090cfcda80021649d9e68e4303559d77879d9ceaaa40a5c"
     },
     {
       "file": "i9100_power_bus.c",
       "source": "xnu-S2I9100/iokit/Drivers/KernelBuiltIn/ARM/AppleARMPlatform/i9100_power_bus.c",
-      "sha256": "7aa03807ab6e31b73281921c67688875b9ac6ee09f6cbc6b822ef73cf05f26b5"
+      "sha256": "a7ee34924bc377891d337b405a339ea1fee00d74a7f8a6ef96eac8e527a4fbd6"
     },
     {
       "file": "i9100_battery_temperature.h",

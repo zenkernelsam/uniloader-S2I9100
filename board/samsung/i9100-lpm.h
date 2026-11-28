@@ -7,7 +7,14 @@
 /* Standalone charger: portable U1 policy, original S-Boot picture, no SD or
  * userspace launch. MCT/GIC addresses and handshake match the verified kernel. */
 #include "charge/i9100_power.c"
+/* Only this standalone owner replaces the shared void-delay contract. */
+static int lpm_power_delay_checked(struct i9100_power_hw *,unsigned);
+#ifdef I9100_STANDALONE_CHARGE_BUILD
+#define I9100_POWER_DELAY_CHECKED(hw,us) lpm_power_delay_checked(hw,us)
+#endif
 #include "charge/i9100_power_bus.c"
+#undef I9100_POWER_DELAY_CHECKED
+#include "i9100-charge-clock.h"
 #include "charge/i9100_charge_epoch.h"
 static void lpm_charge_render_progress(void);
 #define I9100_CHARGE_RENDER_PROGRESS() lpm_charge_render_progress()
@@ -17,7 +24,11 @@ static void lpm_charge_render_progress(void);
 #include "i9100-charge-start.h"
 #include <main/i9100-boot-charge.h>
 #include <main/i9100-charge-handoff.h>
+#ifdef I9100_STANDALONE_CHARGE_BUILD
+#define I9100_PANEL_SPI_DELAY_CHECKED(s,us) lpm_power_delay_checked(0,us)
+#endif
 #include "charge/i9100_panel_spi.h"
+#undef I9100_PANEL_SPI_DELAY_CHECKED
 #include "charge/i9100_panel_sleep.h"
 #ifndef LPM_BARRIER
 #define LPM_BARRIER() __asm__ volatile("dsb sy" ::: "memory")
@@ -47,6 +58,11 @@ static unsigned i9100_lpm_timer_ready;
 static unsigned i9100_lpm_timer_rearms,i9100_lpm_timer_faults;
 static unsigned i9100_lpm_timer_delivery,i9100_lpm_timer_probe;
 static unsigned i9100_lpm_timer_waits,i9100_lpm_timer_acks;
+static struct i9100_charge_clock i9100_lpm_clock;
+static unsigned i9100_lpm_clock_stop_attempted,i9100_lpm_clock_stop_result;
+/* Runtime diagnostics only. This BSS record is not a retained boot log. */
+volatile uint32_t i9100_lpm_clock_fault_diag[16];
+const uint32_t i9100_lpm_clock_policy_version=1;
 const uint32_t i9100_lpm_wake_route_version=2;
 /* An awake IRQ probe cannot prove that this firmware context returns from
  * WFI. Keep production charging supervised by bounded polling until a real
@@ -57,15 +73,17 @@ const uint32_t i9100_lpm_wake_route_version=2;
 const uint32_t i9100_lpm_wait_policy_version=1;
 const uint32_t i9100_lpm_wfi_enabled=I9100_LPM_WFI_MODEL;
 static uint32_t lpm_read(unsigned base,unsigned off)
-{return readl((void*)(base+off));}
+{return readl((void*)(uintptr_t)(base+off));}
 static void lpm_write(unsigned base,unsigned off,uint32_t value)
-{writel(value,(void*)(base+off));LPM_BARRIER();}
+{writel(value,(void*)(uintptr_t)(base+off));LPM_BARRIER();}
+static uint32_t lpm_clock_read(void *cookie,unsigned off)
+{(void)cookie;return lpm_read(0x10050000U,off);}
+static unsigned lpm_clock_failed(void){return i9100_lpm_clock.fault;}
 static uint64_t lpm_ticks(void)
 {
- uint32_t hi,lo,again;
- do{hi=lpm_read(0x10050000U,0x104);lo=lpm_read(0x10050000U,0x100);
-    again=lpm_read(0x10050000U,0x104);}while(hi!=again);
- return ((uint64_t)hi<<32)|lo;
+ uint64_t now=0;
+ if(!i9c_ticks(&i9100_lpm_clock,lpm_clock_read,0,&now))return 0;
+ return now;
 }
 static int lpm_mct_write(unsigned off,uint32_t value,uint32_t mask)
 {
@@ -76,11 +94,46 @@ static int lpm_mct_write(unsigned off,uint32_t value,uint32_t mask)
 }
 static void lpm_delay(void *cookie,unsigned us)
 {
- (void)cookie;uint64_t start=lpm_ticks(),ticks=(uint64_t)us*24U;
- while(lpm_ticks()-start<ticks)__asm__ volatile("nop");
+ (void)cookie;(void)i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us);
 }
+static int lpm_power_delay_checked(struct i9100_power_hw *hw,unsigned us)
+{(void)hw;return i9c_delay(&i9100_lpm_clock,lpm_clock_read,0,us);}
 static uint64_t lpm_now(void *cookie)
 {(void)cookie;return (lpm_ticks()/24U)*1000U;}
+#ifdef I9100_STANDALONE_CHARGE_BUILD
+static void lpm_clock_hold(unsigned policy_stopped)
+{
+ if(!lpm_clock_failed())return;
+ if(!i9100_lpm_clock_fault_diag[0]){
+  const unsigned fields[16]={0x434b3949U,1,64,i9100_lpm_clock.fault,
+   i9100_lpm_boot_phase,i9100_lpm_boot_polls,(unsigned)i9100_lpm_clock.last,
+   (unsigned)(i9100_lpm_clock.last>>32),(unsigned)i9100_lpm_clock.observed,
+   (unsigned)(i9100_lpm_clock.observed>>32),i9100_lpm_clock.last_delay_us,
+   i9100_lpm_battery.errors,i9100_lpm_battery.valid,i9100_lpm_battery.enabled,0,0};
+  for(unsigned n=1;n<16;n++)i9100_lpm_clock_fault_diag[n]=fields[n];
+  LPM_BARRIER();i9100_lpm_clock_fault_diag[0]=fields[0];
+ }
+ if(!i9100_lpm_boot_fault){i9100_lpm_boot_fault=14;i9100_lpm_fault_phase=i9100_lpm_boot_phase;}
+ i9100_lpm_boot_gate.samples=i9100_lpm_boot_gate.ready=0;
+ i9100_lpm_boot_gate.first_ns=i9100_lpm_boot_gate.last_ns=0;
+ i9100_lpm_battery.valid=0;i9100_lpm_battery.reason=I9100_POWER_IO;
+ if(policy_stopped){
+  i9100_lpm_clock_stop_attempted=1;
+  i9100_lpm_clock_stop_result=i9100_lpm_battery.stop_uncertain?2U:1U;
+ }
+ if(!i9100_lpm_clock_stop_attempted && i9100_lpm_boot_owned && i9100_lpm_battery.ready){
+  i9100_lpm_clock_stop_attempted=1;i9100_lpm_boot_in_service=1;
+  i9100_lpm_clock_stop_result=i9100_power_stop(&i9100_lpm_battery)?1U:2U;
+  i9100_lpm_boot_in_service=0;
+ }
+ i9100_lpm_clock_fault_diag[14]=i9100_lpm_clock_stop_attempted;
+ i9100_lpm_clock_fault_diag[15]=i9100_lpm_clock_stop_result;
+#if defined(CONFIG_EXYNOS_CDCACM4210)
+ extern void usbcdc4210_charge_set_boot_ready(unsigned);
+ usbcdc4210_charge_set_boot_ready(0);
+#endif
+}
+#endif
 static void lpm_capture_charge_epoch(void)
 {
  /* Consume once before timer/USB changes and before i9100_init consumes the
@@ -187,6 +240,11 @@ static int lpm_timer_init(void)
 }
 static void lpm_sleep_tick(void)
 {
+ if(lpm_clock_failed()){
+  /* Finite awake pacing in a fault hold; this is not a calibrated delay. */
+  for(unsigned n=0;n<100000U;n++)__asm__ volatile("nop");
+  return;
+ }
  if(!i9100_lpm_wfi_enabled){
   /* At most 1ms between USB/key/supervisor service, with an iteration cap
    * if the counter stops. No IRQ or charging deadline is rewritten. */
@@ -205,10 +263,8 @@ static void lpm_sleep_tick(void)
   * Rebase only that expired comparator; the charge/USB/Power loop remains
   * live even if a write handshake fails. IRQ89 is still the only wake IRQ. */
  uint64_t now=lpm_ticks();
- uint32_t high,low,again;
- do{high=lpm_read(0x10050000U,0x204);low=lpm_read(0x10050000U,0x200);
-    again=lpm_read(0x10050000U,0x204);}while(high!=again);
- uint64_t match=((uint64_t)high<<32)|low;
+ uint64_t match=0;
+ if(!i9c_pair(&i9100_lpm_clock,lpm_clock_read,0,0x200U,0x204U,&match))goto no_wait;
  if(!i9100_lpm_timer_ready || match<=now+24000U ||
     !(lpm_read(0x10050000U,0x248)&1U) || (lpm_read(0x10050000U,0x240)&259U)!=259U){
   i9100_lpm_timer_rearms++;
@@ -269,7 +325,7 @@ static void lpm_panel_scan_write(void *cookie,uint32_t value){(void)cookie;lpm_w
 static void lpm_panel_wait(void *cookie,unsigned ms)
 {
  (void)cookie;uint64_t end=lpm_ticks()+(uint64_t)ms*24000U;
- while(lpm_ticks()<end)lpm_sleep_tick();
+ while(!lpm_clock_failed() && lpm_ticks()<end)lpm_sleep_tick();
 }
 static int lpm_panel_awake(struct i9100_panel_sleep *panel)
 {return !panel->qualified || !i9100_panel_sleep_change(panel,1);}
@@ -291,7 +347,7 @@ static unsigned lpm_revision(void)
 {
  unsigned address=boot_reg_r2?boot_reg_r2:0x40000100U;
  if(address<0x40000000U || address>0x4000f000U || (address&3))return 0xffffffffU;
- unsigned end=address+4096U;volatile uint32_t *p=(void*)address;
+ unsigned end=address+4096U;volatile uint32_t *p=(void*)(uintptr_t)address;
  while((unsigned)p+8<=end){unsigned size=p[0],tag=p[1];
   if(size<2 || size>(end-(unsigned)p)/4)break;
   if(tag==0x54410007U && size>=3 && p[2]<=15)return p[2];p+=size;}
@@ -357,10 +413,16 @@ uint64_t i9100_boot_charge_ticks(void){return lpm_ticks();}
 void i9100_boot_charge_service(void)
 {
  if(!i9100_lpm_boot_active || i9100_lpm_boot_in_service)return;
- uint64_t now=lpm_ticks();if(now<i9100_lpm_boot_next)return;
+ uint64_t now=lpm_ticks();
+ if(lpm_clock_failed()){lpm_clock_hold(0);return;}
+ if(now<i9100_lpm_boot_next)return;
  i9100_lpm_boot_in_service=1;
  unsigned result=i9100_power_poll(&i9100_lpm_battery);
  uint64_t sampled=lpm_ticks();
+ if(lpm_clock_failed()){
+  i9100_lpm_boot_in_service=0;
+  lpm_clock_hold(result==(unsigned)I9100_POWER_IO);return;
+ }
  i9100_lpm_boot_sample_ticks=sampled;
  i9100_charge_start_update(&i9100_lpm_boot_gate,&i9100_lpm_battery,result,(sampled/24U)*1000U);
  i9100_lpm_boot_polls++;i9100_lpm_boot_next=sampled+24000000U;
@@ -409,7 +471,11 @@ void i9100_standalone_charge_gate(void)
  i9100_lpm_resume_charge=0;
  if(!resuming && (i9100_boot_source.flags&1U))lpm_capture_charge_epoch();
  if(!resuming && !lpm_boot_requested(&i9100_boot_source))return;
- if(!lpm_timer_init())lpm_download();
+ /* A resumed clock-fault hold keeps its checked OFF result. Reinitializing
+  * the broken timer and retrying Download must not erase that stop debt. */
+ if(!lpm_clock_failed()){
+  if(!lpm_timer_init() && (!lpm_clock_failed() || !i9100_lpm_boot_owned))(void)lpm_download();
+ }else if(!i9100_lpm_boot_owned)(void)lpm_download();
  /* Bootloader watchdog must not reset a supervised charger every few seconds. */
  lpm_write(0x10060000U,0,lpm_read(0x10060000U,0)&~((1U<<5)|1U));
  /* The IO cookie must outlive this gate while bootstrap supervision runs. */
@@ -464,10 +530,39 @@ void i9100_standalone_charge_gate(void)
  uint64_t next_draw=0,remote_deadline=0;unsigned remote_action=0;
  struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;unsigned denied_press=0,download_held=0;
  unsigned detach_pending=0;
+ unsigned clock_reported=0;
  for(;;){
   /* Main loop, USB delay and draw progress share one supervised sample
    * schedule. Only the service owns power_poll and startup admission. */
   i9100_boot_charge_service();uint64_t now=lpm_ticks();
+  if(lpm_clock_failed()){
+   lpm_clock_hold(0);
+   if(!clock_reported){
+    lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
+    lpm_write(0x11c00000U,0x1a4,3);blanked=1;
+   }
+#if defined(CONFIG_EXYNOS_CDCACM4210)
+   extern void usbcdc4210_charge_clock_report(const unsigned[8]);
+   extern unsigned usbcdc4210_charge_report_requested(void);
+   if(!clock_reported || usbcdc4210_charge_report_requested()){
+    clock_reported=1;
+    const unsigned fault[8]={14,i9100_lpm_fault_phase,i9100_lpm_boot_polls,0,
+     i9100_lpm_battery.percent,i9100_lpm_battery.millivolts,i9100_lpm_battery.enabled,(unsigned)I9100_POWER_IO};
+    const unsigned clock[8]={i9100_lpm_clock.fault,i9100_lpm_clock.reads,i9100_lpm_clock.same_reads,
+     (unsigned)i9100_lpm_clock.last,(unsigned)(i9100_lpm_clock.last>>32),
+     i9100_lpm_clock.last_delay_us,i9100_lpm_clock_stop_attempted,i9100_lpm_clock_stop_result};
+    usbcdc4210_charge_fault_report(fault);usbcdc4210_charge_clock_report(clock);
+   }
+   usbcdc_poll();
+   unsigned action=usbcdc4210_charge_take_action();
+   if(action)(void)usbcdc4210_charge_release_action(action);
+   if(remote_action)(void)usbcdc4210_charge_release_action(remote_action);
+   remote_action=0;
+#else
+   clock_reported=1;
+#endif
+   lpm_sleep_tick();continue;
+  }
   if(i9100_lpm_battery.valid)detach_pending=!i9100_lpm_battery.connected;
   if(detach_pending && !i9100_lpm_battery.valid){lpm_sleep_tick();continue;}
 #if defined(CONFIG_EXYNOS_CDCACM4210)
@@ -500,6 +595,7 @@ void i9100_standalone_charge_gate(void)
     struct i9100_charge_sense sense;
     i9100_charge_sense_capture(&sense,&observed,&i9100_lpm_hw,++report_sequence);
     uint64_t measured=lpm_ticks();
+    if(lpm_clock_failed()){i9100_boot_charge_service();continue;}
     next_report=measured+720000000U;
     struct i9100_charge_report report={0};
     report.sequence=report_sequence;report.milliseconds=measured/24000U;
@@ -585,6 +681,7 @@ void i9100_standalone_charge_gate(void)
    * starts at the observed key state, never at the loop's stale timestamp. */
   unsigned keys=lpm_read(0x11000000U,0xc44),home=lpm_read(0x11000000U,0xc64);
   now=lpm_ticks();
+  if(lpm_clock_failed()){i9100_boot_charge_service();continue;}
   if(!(keys&1U) && !(home&(1U<<5))){
    if(!download_held){download_held=1;(void)lpm_download();}
   }else download_held=0;
@@ -656,6 +753,11 @@ void i9100_standalone_charge_gate(void)
    * The grace period starts after the completed ACK is actually leased,
    * never from the older timestamp taken before those operations. */
   now=lpm_ticks();
+  if(lpm_clock_failed()){
+   if(received_action)(void)usbcdc4210_charge_release_action(received_action);
+   if(remote_action)(void)usbcdc4210_charge_release_action(remote_action);
+   remote_action=0;i9100_boot_charge_service();continue;
+  }
   if(received_action && !remote_action){remote_action=received_action;remote_deadline=now+12000000U;}
   if(remote_action && now>=remote_deadline){
    if(remote_action==2)(void)lpm_download();
@@ -726,8 +828,12 @@ void i9100_boot_charge_finish(void *tree,unsigned bytes)
    record.recovery_seconds=(uint32_t)((i9100_lpm_boot_gate.last_ns-i9100_lpm_boot_gate.first_ns)/1000000000ULL);
    record.fault=i9100_lpm_boot_fault;
    if(i9100_power_stop(&i9100_lpm_battery)){
-    uint64_t stopped=lpm_ticks();record.stopped_low=(uint32_t)stopped;record.stopped_high=(uint32_t)(stopped>>32);
-    record.enabled_after=battery->enabled;record.charging_after=battery->charging;break;
+    uint64_t stopped=lpm_ticks();
+    if(!lpm_clock_failed()){
+     record.stopped_low=(uint32_t)stopped;record.stopped_high=(uint32_t)(stopped>>32);
+     record.enabled_after=battery->enabled;record.charging_after=battery->charging;break;
+    }
+    lpm_clock_hold(1);
    }
   }
   /* No low-cell reset loop: return to the same charging policy and wait for
@@ -743,7 +849,11 @@ void i9100_boot_charge_finish(void *tree,unsigned bytes)
  i9100_lpm_boot_active=0;lpm_boot_report(7);
  /* A queued status does not poll USB or call hardware after the stop.
   * Publish the owned DT slot last, then return directly to jump_to_xnu. */
- uint64_t published=lpm_ticks();record.published_low=(uint32_t)published;record.published_high=(uint32_t)(published>>32);
+ uint64_t published=lpm_ticks();
+ if(lpm_clock_failed()){
+  lpm_clock_hold(1);i9100_boot_charge_failure(15);return;
+ }
+ record.published_low=(uint32_t)published;record.published_high=(uint32_t)(published>>32);
  record.checksum=i9100_charge_handoff_checksum(&record);
  *(volatile uint32_t*)slot=0;LPM_BARRIER();
  memcpy(slot+4,(const uint8_t*)&record+4,sizeof(record)-4U);LPM_BARRIER();

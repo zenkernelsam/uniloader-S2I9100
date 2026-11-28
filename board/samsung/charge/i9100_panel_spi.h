@@ -19,6 +19,14 @@ struct i9100_panel_spi {
  uint32_t saved_con3,saved_dat3,saved_con4,saved_dat4;
  unsigned token,active,error;
 };
+#ifndef I9100_PANEL_SPI_DELAY_CHECKED
+#define I9100_PANEL_SPI_DELAY_CHECKED(s,us) ((us)?((s)->io.delay_us((s)->io.cookie,(us)),1):1)
+#endif
+static int i9100_panel_spi_delay(struct i9100_panel_spi *s,unsigned us)
+{
+ if(!I9100_PANEL_SPI_DELAY_CHECKED(s,us)){s->error=1;return 0;}
+ return 1;
+}
 #define I9P_CLK (1U<<1)
 #define I9P_SI (1U<<3)
 #define I9P_CS (1U<<3)
@@ -58,6 +66,7 @@ static int i9100_panel_spi_finish(struct i9100_panel_spi *s)
 static int i9100_panel_spi_begin(struct i9100_panel_spi *s)
 {
  if(!s || !s->io.read || !s->io.write || !s->io.delay_us || !s->io.enter || !s->io.leave || s->active)return 0;
+ if(!i9100_panel_spi_delay(s,0))return 0;
  s->token=s->io.enter(s->io.cookie);s->active=1;s->error=0;
  s->saved_con3=s->io.read(s->io.cookie,0x180U);s->saved_dat3=s->io.read(s->io.cookie,0x184U);
  s->saved_con4=s->io.read(s->io.cookie,0x1a0U);s->saved_dat4=s->io.read(s->io.cookie,0x1a4U);
@@ -68,7 +77,7 @@ static int i9100_panel_spi_begin(struct i9100_panel_spi *s)
  }
  i9100_panel_spi_bit(s,3,I9P_CLK,1);i9100_panel_spi_bit(s,4,I9P_CS,0);
  if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
- s->io.delay_us(s->io.cookie,1);return 1;
+ if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}return 1;
 }
 static int i9100_panel_spi_word(struct i9100_panel_spi *s,unsigned word)
 {
@@ -77,8 +86,9 @@ static int i9100_panel_spi_word(struct i9100_panel_spi *s,unsigned word)
   i9100_panel_spi_bit(s,3,I9P_CLK,0);
   i9100_panel_spi_bit(s,3,I9P_SI,(word>>(unsigned)bit)&1U);
   if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
-  s->io.delay_us(s->io.cookie,1);
-  i9100_panel_spi_bit(s,3,I9P_CLK,1);s->io.delay_us(s->io.cookie,1);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
+  i9100_panel_spi_bit(s,3,I9P_CLK,1);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
   if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
  }
  return i9100_panel_spi_finish(s);
@@ -90,16 +100,20 @@ static int i9100_panel_spi_read_byte(struct i9100_panel_spi *s,unsigned command,
   i9100_panel_spi_bit(s,3,I9P_CLK,0);
   i9100_panel_spi_bit(s,3,I9P_SI,(command>>(unsigned)bit)&1U);
   if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
-  s->io.delay_us(s->io.cookie,1);
-  i9100_panel_spi_bit(s,3,I9P_CLK,1);s->io.delay_us(s->io.cookie,1);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
+  i9100_panel_spi_bit(s,3,I9P_CLK,1);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
   if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
  }
- i9100_panel_spi_si_mode(s,0);s->io.delay_us(s->io.cookie,1);
+ i9100_panel_spi_si_mode(s,0);
+ if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
  if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
  uint8_t value=0;
  for(unsigned bit=0;bit<16;bit++){
-  i9100_panel_spi_bit(s,3,I9P_CLK,0);s->io.delay_us(s->io.cookie,1);
-  i9100_panel_spi_bit(s,3,I9P_CLK,1);s->io.delay_us(s->io.cookie,1);
+  i9100_panel_spi_bit(s,3,I9P_CLK,0);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
+  i9100_panel_spi_bit(s,3,I9P_CLK,1);
+  if(!i9100_panel_spi_delay(s,1)){(void)i9100_panel_spi_finish(s);return 0;}
   if(s->error){(void)i9100_panel_spi_finish(s);return 0;}
   if(bit>=8)value=(uint8_t)((value<<1)|((s->io.read(s->io.cookie,0x184U)>>3)&1U));
  }

@@ -49,6 +49,7 @@ static void lpm_charge_render_progress(void);
 #include "i9100-charge-report.h"
 #include "i9100-charge-sense.h"
 #include "i9100-charge-start.h"
+#include "i9100-charge-clock.h"
 #include "main/i9100-charge-handoff.h"
 #include "main/i9100-boot-source.h"
 #include "charge/i9100_charge_epoch.h"
@@ -66,6 +67,10 @@ static unsigned i9100_lpm_boot_polls,i9100_lpm_boot_phase;
 static unsigned i9100_lpm_boot_fault,i9100_lpm_fault_phase;
 static uint64_t i9100_lpm_boot_next;
 static uint64_t i9100_lpm_boot_sample_ticks;
+static struct i9100_charge_clock i9100_lpm_clock;
+static unsigned i9100_lpm_clock_stop_attempted,i9100_lpm_clock_stop_result;
+static unsigned lpm_clock_failed(void){return 0;} /* Healthy clock facade; clock faults have their own actual-IO check. */
+static void lpm_clock_hold(unsigned already_stopped){(void)already_stopped;assert(!"Unexpected clock hold in healthy-clock gate fixture");}
 static struct I9100ChargeEpoch i9100_lpm_prior_epoch;
 static unsigned i9100_lpm_epoch_marked,i9100_lpm_epoch_match,i9100_lpm_epoch_result;
 static uint64_t i9100_lpm_epoch_rtc;
@@ -242,6 +247,7 @@ void usbcdc4210_charge_fault_report(const unsigned p[8]){
  assert(i9100_lpm_boot_fault && p[0]==i9100_lpm_boot_fault && p[1]==i9100_lpm_fault_phase);
  assert(p[3]==i9100_lpm_battery.valid && p[7]==(unsigned)i9100_lpm_battery.reason);fault_reports++;
 }
+void usbcdc4210_charge_clock_report(const unsigned p[8]){(void)p;assert(!"Unexpected clock report in healthy-clock gate fixture");}
 void usbcdc4210_charge_boot_report(const unsigned p[8]){
  assert(p[0]>=1 && p[0]<=9 && p[2]<=1 && p[7]<=1);last_boot_stage=p[0];
  if(p[0]==7){

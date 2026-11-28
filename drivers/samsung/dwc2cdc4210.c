@@ -1242,6 +1242,8 @@ void usbcdc4210_charge_boot_report_passive(const unsigned values[8])
 }
 void usbcdc4210_charge_fault_report(const unsigned values[8])
 {charge_words_report("I9BF1 ",values);}
+void usbcdc4210_charge_clock_report(const unsigned values[8])
+{charge_words_report("I9CK1 ",values);}
 void usbcdc4210_charge_transport_report(void)
 {
  if(!charge_identity || !usb_ok)return;

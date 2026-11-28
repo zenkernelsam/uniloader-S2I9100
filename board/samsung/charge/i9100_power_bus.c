@@ -3,6 +3,20 @@
 #include "i9100_power.h"
 #include "i9100_rtc_time.h"
 #include <string.h>
+/* The standalone owner can supply a typed, fallible delay without changing
+ * the shared six-member power_hw ABI. The kernel's legacy IODelay contract
+ * remains the default. A zero request is an optional readiness check. */
+#ifdef I9100_POWER_DELAY_CHECKED
+static int power_delay(struct i9100_power_hw *hw,unsigned us)
+{return I9100_POWER_DELAY_CHECKED(hw,us);}
+#define I9_POWER_WAIT(hw,us,on_fail) if(!power_delay(hw,us)){on_fail;}
+#define I9_POWER_READY(hw,on_fail) if(!power_delay(hw,0)){on_fail;}
+#define I9_BUS_WAIT(b,us,on_fail) I9_POWER_WAIT((b)->hw,us,on_fail)
+#else
+#define I9_POWER_WAIT(hw,us,on_fail) (hw)->delay_us((hw)->cookie,us)
+#define I9_POWER_READY(hw,on_fail)
+#define I9_BUS_WAIT(b,us,on_fail) delay(b,us)
+#endif
 struct bus {
  struct i9100_power_hw *hw;
  unsigned region,base,sda,scl;
@@ -12,7 +26,9 @@ static uint32_t rd(struct bus *b,unsigned off)
 {return b->hw->read32(b->hw->cookie,b->region,b->base+off);}
 static void wr(struct bus *b,unsigned off,uint32_t v)
 {b->hw->write32(b->hw->cookie,b->region,b->base+off,v);}
+#ifndef I9100_POWER_DELAY_CHECKED
 static void delay(struct bus *b,unsigned us){b->hw->delay_us(b->hw->cookie,us);}
+#endif
 static void low(struct bus *b,unsigned pin)
 {wr(b,4,rd(b,4)&~(1U<<pin));wr(b,0,(rd(b,0)&~(15U<<(pin*4)))|(1U<<(pin*4)));}
 static void release(struct bus *b,unsigned pin){wr(b,0,rd(b,0)&~(15U<<(pin*4)));}
@@ -20,40 +36,42 @@ static int clock_high(struct bus *b)
 {
  release(b,b->scl);
  for(unsigned n=0;n<200;n++){
-  if(rd(b,4)&(1U<<b->scl)){delay(b,5);return 1;}
-  delay(b,1);
+  if(rd(b,4)&(1U<<b->scl)){I9_BUS_WAIT(b,5,return 0);return 1;}
+  I9_BUS_WAIT(b,1,return 0);
  }
  return 0;
 }
 static int stop(struct bus *b)
 {
- low(b,b->scl);low(b,b->sda);delay(b,5);
- int ok=clock_high(b);release(b,b->sda);delay(b,5);return ok;
+ low(b,b->scl);low(b,b->sda);
+ I9_BUS_WAIT(b,5,release(b,b->sda);release(b,b->scl);return 0);
+ int ok=clock_high(b);release(b,b->sda);
+ I9_BUS_WAIT(b,5,ok=0);return ok;
 }
 static int start(struct bus *b)
 {
- release(b,b->sda);delay(b,5);
+ release(b,b->sda);I9_BUS_WAIT(b,5,return 0);
  if(!clock_high(b))return 0;
- low(b,b->sda);delay(b,5);low(b,b->scl);return 1;
+ low(b,b->sda);I9_BUS_WAIT(b,5,return 0);low(b,b->scl);return 1;
 }
 static int send(struct bus *b,unsigned byte)
 {
  for(int bit=7;bit>=0;bit--){
   if(byte&(1U<<bit))release(b,b->sda);else low(b,b->sda);
-  delay(b,5);if(!clock_high(b))return 0;low(b,b->scl);delay(b,5);
+  I9_BUS_WAIT(b,5,return 0);if(!clock_high(b))return 0;low(b,b->scl);I9_BUS_WAIT(b,5,return 0);
  }
- release(b,b->sda);delay(b,5);if(!clock_high(b))return 0;
- int ack=!(rd(b,4)&(1U<<b->sda));low(b,b->scl);delay(b,5);return ack;
+ release(b,b->sda);I9_BUS_WAIT(b,5,return 0);if(!clock_high(b))return 0;
+ int ack=!(rd(b,4)&(1U<<b->sda));low(b,b->scl);I9_BUS_WAIT(b,5,return 0);return ack;
 }
 static int receive(struct bus *b,uint8_t *byte,int last)
 {
  unsigned value=0;release(b,b->sda);
  for(unsigned n=0;n<8;n++){
-  delay(b,5);if(!clock_high(b))return 0;
-  value=(value<<1)|((rd(b,4)>>b->sda)&1U);low(b,b->scl);delay(b,5);
+  I9_BUS_WAIT(b,5,return 0);if(!clock_high(b))return 0;
+  value=(value<<1)|((rd(b,4)>>b->sda)&1U);low(b,b->scl);I9_BUS_WAIT(b,5,return 0);
  }
  if(last)release(b,b->sda);else low(b,b->sda);
- delay(b,5);if(!clock_high(b))return 0;low(b,b->scl);release(b,b->sda);
+ I9_BUS_WAIT(b,5,return 0);if(!clock_high(b))return 0;low(b,b->scl);release(b,b->sda);
  *byte=(uint8_t)value;return 1;
 }
 static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsigned reg,
@@ -62,6 +80,7 @@ static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsig
  if(!hw || !data || reg>255 || !count ||
     (count>2 && !(count==7 && !fuel && slave==0x06U && reg==0x10U && !writing)) ||
     (fuel && writing) || slave>127)return 0;
+ I9_POWER_READY(hw,return 0);
  struct bus b={hw,fuel?1U:0U,fuel?0x1a0U:0x40U,fuel?0U:6U,fuel?1U:7U,0,0,0};
  hw->enter(hw->cookie);
  b.con=rd(&b,0);b.dat=rd(&b,4);b.pull=rd(&b,8);
@@ -71,7 +90,7 @@ static int transfer(struct i9100_power_hw *hw,unsigned fuel,unsigned slave,unsig
  release(&b,b.sda);release(&b,b.scl);wr(&b,8,(b.pull&~pulls)|pulls);
  int ok=clock_high(&b);
  if(ok && !(rd(&b,4)&(1U<<b.sda))){
-  for(unsigned n=0;n<9;n++){low(&b,b.scl);delay(&b,5);if(!clock_high(&b)){ok=0;break;}}
+  for(unsigned n=0;n<9;n++){low(&b,b.scl);I9_BUS_WAIT(&b,5,ok=0;break);if(!clock_high(&b)){ok=0;break;}}
   if(!stop(&b))ok=0;
   if(!(rd(&b,4)&(1U<<b.sda)))ok=0;
  }
@@ -126,7 +145,7 @@ static void rtc_init_reset_state(struct i9100_power_hw *hw,unsigned control,
  i9100_rtc_reset_init_diag[2]=2;
  if(!transfer(hw,0,0x06U,0x04U,&update,1,1))return;
  i9100_rtc_reset_init_diag[2]=3;
- hw->delay_us(hw->cookie,20000U);
+ I9_POWER_WAIT(hw,20000U,return);
  if(!transfer(hw,0,0x06U,0x03U,&again,1,0))return;
  i9100_rtc_reset_init_diag[5]=again;
  if(again!=pair[1]){i9100_rtc_reset_init_diag[2]=5;return;}
@@ -187,7 +206,7 @@ unsigned i9100_power_revision(struct i9100_power_hw *hw)
  if(hw->read32(hw->cookie,0,0x100)&0xffffU)return UINT32_MAX;
  unsigned revision=hw->read32(hw->cookie,0,0x104)&15U;
  for(unsigned n=0;n<4;n++){
-  hw->delay_us(hw->cookie,10);
+  I9_POWER_WAIT(hw,10,return UINT32_MAX);
   if((hw->read32(hw->cookie,0,0x104)&15U)!=revision)return UINT32_MAX;
  }
  return revision;
@@ -196,6 +215,7 @@ static int i9100_power_adc_sample(void *cookie,unsigned channel,unsigned *value)
 {
  struct i9100_power_hw *hw=cookie;
  if(!hw || !value || (channel!=1 && channel!=6 && channel!=7))return 0;
+ I9_POWER_READY(hw,return 0);
  uint32_t gate=hw->read32(hw->cookie,2,0xc950);
  hw->write32(hw->cookie,2,0xc950,gate|(1U<<15));
  uint32_t con=hw->read32(hw->cookie,3,0),mux=hw->read32(hw->cookie,3,0x1c);
@@ -211,15 +231,20 @@ static int i9100_power_adc_sample(void *cookie,unsigned channel,unsigned *value)
   for(n=0;n<1000;n++){
    uint32_t status=hw->read32(hw->cookie,3,0);
    if(!(status&1U) && (status&(1U<<15)))break;
-   hw->delay_us(hw->cookie,1);
+   I9_POWER_WAIT(hw,1,ok=0;break);
   }
+#ifdef I9100_POWER_DELAY_CHECKED
+  if(!ok || n==1000){ok=0;break;}
+#else
   if(n==1000){ok=0;break;}
+#endif
   unsigned adc=hw->read32(hw->cookie,3,0xc)&4095U;
   if(adc<minimum)minimum=adc;if(adc>maximum)maximum=adc;total+=adc;
  }
  hw->write32(hw->cookie,3,0x18,0);
  hw->write32(hw->cookie,3,0x1c,mux);hw->write32(hw->cookie,3,0,con);
  if(!(gate&(1U<<15)))hw->write32(hw->cookie,2,0xc950,hw->read32(hw->cookie,2,0xc950)&~(1U<<15));
+ I9_POWER_READY(hw,ok=0);
  if(ok)*value=(total-minimum-maximum)/3U;return ok;
 }
 int i9100_power_adc_read(void *cookie,unsigned channel,unsigned *value)
@@ -246,13 +271,16 @@ int i9100_power_sub_read(void *cookie,unsigned *connected,unsigned *charging)
 int i9100_power_sub_enable(void *cookie,unsigned enable)
 {
  struct i9100_power_hw *hw=cookie;if(enable>1)return 0;
+#ifdef I9100_POWER_DELAY_CHECKED
+ if(enable && !power_delay(hw,0))return 0;
+#endif
  /* Samsung board inversion: GPIO high enables default USB rate. Deliberately
   * do not generate the 300us high-current programming pulse. */
  uint32_t dat=hw->read32(hw->cookie,1,0x104);
  /* Keep a real disable interval before a fresh enable. Otherwise a short
   * off/on retry could be interpreted as a current-programming pulse. */
  if(enable && !(dat&4U)){
-  hw->delay_us(hw->cookie,5000);
+  I9_POWER_WAIT(hw,5000,return 0);
   dat=hw->read32(hw->cookie,1,0x104);
  }
  hw->write32(hw->cookie,1,0x104,(dat&~4U)|(enable?4U:0));
