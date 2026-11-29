@@ -1,13 +1,36 @@
 #!/usr/bin/env python3
 """Exercise actual roundtrip orchestration with local retained evidence only."""
-import importlib.util,json,hashlib,struct
+import argparse,importlib.util,json,hashlib,os,struct
 from datetime import datetime
 from pathlib import Path
 
-here=Path(__file__).resolve().parent
-spec=importlib.util.spec_from_file_location('roundtrip_check',here/'verify-charge-roundtrip.py')
+fallback_repo=Path(__file__).resolve().parents[2]
+repo=Path(os.environ.get('I9100_REPO',str(fallback_repo))).resolve()
+verifier=repo/'scripts/i9100/verify-charge-roundtrip.py'
+if not verifier.is_file() or verifier.is_symlink():raise SystemExit('canonical verifier source missing')
+spec=importlib.util.spec_from_file_location('roundtrip_check',verifier)
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
-out=m.o.REPO/'out'/('charge-roundtrip-check-'+datetime.now().strftime('%Y%m%d-%H%M%S'));out.mkdir()
+cli=argparse.ArgumentParser();cli.add_argument('--out',type=Path);args=cli.parse_args()
+if args.out:
+ out=args.out.resolve()
+ if repo.parent not in out.parents or '_relay' not in out.parts or out.exists() or not out.parent.is_dir():
+  raise SystemExit('Explicit checker output must be a fresh directory inside the current project relay round')
+ if out.parent.name!='out' or not out.parent.parent.is_dir():
+  raise SystemExit('Relay evidence output must be a fresh child of the current round out directory')
+ round_id=os.environ.get('I9100_RELAY_ROUND')
+ if round_id and repo.parent/'_relay'/'rounds'/round_id/'out'!=out.parent:
+  raise SystemExit('Relay evidence output escaped the active relay round out directory')
+ required=[repo/'scripts/i9100/verify-charge-roundtrip.py',repo/'scripts/i9100/summarize-charge-loader.py',
+          repo/'scripts/i9100/charge-sense.py']
+ missing=[str(x) for x in required if not x.is_file()]
+ if missing:
+  raise SystemExit('missing canonical consumer inputs before output creation: '+', '.join(missing))
+ # summarize-charge-loader deliberately confines evidence below REPO/out.
+ # Bind that existing check, in this test process only, to the current relay
+ # round instead of weakening or editing the protected consumer module.
+ m.s.REPO=out.parent.parent
+else:out=repo/'out'/('charge-roundtrip-check-'+datetime.now().strftime('%Y%m%d-%H%M%S'))
+out.mkdir()
 tag='0123456789abcdef';source='fedcba9876543210'
 manifest=dict(control_tag=tag,standalone_charge_control_tag=source)
 package=out/'package';package.mkdir()
@@ -125,6 +148,28 @@ def charger(path,scenario):
             sense_time=max(1,ms-3)
             lines.append(f'I9CS1 {seq:08x} {sense_time:08x} 00000000 000007d0 000003ff 000003ce 00000001 00000000\n')
             lines.append(f'I9RG1 {seq:08x} 0000c800 00004b00 00000032 010e0104 00000100 00000004 00000000\n')
+        if scenario.startswith('async-'):
+            if scenario=='async-mixed' and seq==1:
+                lines.append(f'I9CS1 {seq:08x} 00000001 00000000 000007d0 000003ff 000003ce 00000001 00000000\n')
+                lines.append(f'I9RG1 {seq:08x} 0000c800 00004b00 00000032 010e0104 00000100 00000004 00000000\n')
+            elif seq>1:
+                availability=1
+                if scenario=='async-historical':availability=2
+                if scenario=='async-unknown':availability=0
+                sample_id=99 if scenario=='async-duplicate' else 100+seq
+                if availability==0:
+                    lines.append(f'I9CS2 {seq:08x} 00000000 00000000 00000000 00000000 00000000 ffffffff 00000000\n')
+                    lines.append(f'I9RG2 {seq:08x} 00000000 ffffffff 0000ffff 0000ffff ffffffff ffffffff ffffffff\n')
+                else:
+                    sense_time=max(1,ms-3)
+                    if scenario=='async-future':sense_time=ms+2000
+                    if scenario=='async-stale':sense_time=max(1,ms-5000)
+                    duration=2000;flags=1|(availability<<8)
+                    gpldat=0 if scenario=='async-readback' else 4
+                    register_sample=sample_id+(1 if scenario=='async-wrong-id' and seq==4 else 0)
+                    packed=(0xc800<<16)|0x4b00
+                    lines.append(f'I9CS2 {seq:08x} {sample_id:08x} {sense_time:08x} 00000000 {duration:08x} 000003ff 000003ce {flags:08x}\n')
+                    lines.append(f'I9RG2 {seq:08x} {register_sample:08x} {packed:08x} 00000032 010e0104 00000100 {gpldat:08x} 00000000\n')
         lines.append('I9UI1 00000001 5ec00000 00000780 00000020\n')
         lines.append('I9FB1 00000000 00008035 5ec00000 00000780 000efb1f 5ed77000 01000000 00000001\n')
         if (scenario.startswith('art-') or scenario.startswith('wake-')) and scenario!='art-missing':
@@ -382,6 +427,29 @@ for scenario in ('art-success','art-soc-advanced','art-old-partial','art-missing
     try:m.qualify_charger(directory,tag+' '+source,require_art=True,require_transport='transport-' in scenario)
     except ValueError:assert scenario not in ('art-success','art-soc-advanced','art-old-partial','art-transport-success')
     else:assert scenario in ('art-success','art-soc-advanced','art-old-partial','art-transport-success')
+
+qualify_matrix=[]
+for scenario,expected in (
+    ('sense-success',True),('async-success',True),('async-historical',False),('async-unknown',False),
+    ('async-duplicate',False),('async-mixed',False),('async-wrong-id',False),('async-future',False),
+    ('async-stale',False),('async-readback',False)):
+    directory=out/('qualify-'+scenario);charger(directory,scenario)
+    accepted=False;error='';rows=[];versions=[]
+    try:
+        result=m.qualify_charger(directory,tag+' '+source,require_sense=True)
+        accepted=True;rows=result['charge_sense']
+        versions=[row.get('wire_version') for row in rows]
+    except ValueError as e:error=str(e)
+    identities=[row.get('sample_sequence') if row.get('wire_version')==2 else row.get('sequence') for row in rows]
+    row=dict(scenario=scenario,accepted=accepted,expected=expected,error=error,identities=identities,
+        wire_versions=versions,pass__=accepted==expected,hardware=False)
+    qualify_matrix.append(row)
+    (directory/'qualify-test.json').write_text(json.dumps(row,indent=2)+'\n')
+assert all(row['pass__'] for row in qualify_matrix)
+positive_rows=[row for row in qualify_matrix if row['expected']]
+assert len(positive_rows)==2 and all(len(row['identities'])==3 and len(set(row['identities']))==3 for row in positive_rows)
+assert any(row['wire_versions']==[1,1,1] for row in positive_rows) and any(row['wire_versions']==[2,2,2] for row in positive_rows)
+(out/'qualify-matrix.json').write_text(json.dumps(dict(result='PASS',rows=qualify_matrix,hardware=False),indent=2)+'\n')
 
 directory=out/'expired-relay';directory.mkdir();write_events(directory/'events.jsonl',[dict(phase='WAIT_EXPIRED')])
 records=[];assert not m.wait_resumed(directory,60,lambda phase,**data:records.append(dict(phase=phase,**data)))

@@ -202,14 +202,53 @@ def qualify_charger(path,expected,require_panel_sleep=False,require_recovery=Fal
                 'Shared-policy polling stopped or ran faster than the one-second sample cadence')
     sense_records=[]
     if require_sense:
-        for index in range(len(timed)-3,len(timed)):
-            sample=timed[index]
+        entries=[]
+        versions=set()
+        for index,sample in enumerate(timed):
             end=timed[index+1]['end_offset'] if index+1<len(timed) else len(raw)
-            observed=sense.decode(raw[sample['end_offset']:end],sample)
-            o.require((observed['mask']&0x39f)==0x39f and not observed['stop_uncertain'] and
-                observed['readback_consistent'],
-                'ADC/register evidence is incomplete or hardware stop remains uncertain')
-            sense_records.append(observed)
+            block=raw[sample['end_offset']:end]
+            entry_versions=set()
+            if re.search(rb'^I9(?:CS|RG)1(?: |$)',block,re.MULTILINE):entry_versions.add(1)
+            if re.search(rb'^I9(?:CS|RG)2(?: |$)',block,re.MULTILINE):entry_versions.add(2)
+            versions.update(entry_versions)
+            entries.append((index,sample,block,entry_versions))
+        o.require(len(versions)<=1,'Mixed legacy and asynchronous sample protocols cannot qualify one boot')
+        protocol=next(iter(versions),0)
+        selected=[]
+        if protocol==1:
+            # Legacy v1 has no independent sample identifier. Preserve the
+            # original consumer exactly: decode the final three timed groups
+            # and use their timed sequence as the group identity.
+            for index,sample,block,entry_versions in entries[-3:]:
+                observed=sense.decode(block,sample)
+                o.require((observed['mask']&0x39f)==0x39f and not observed['stop_uncertain'] and
+                    observed['readback_consistent'],
+                    'ADC/register evidence is incomplete or hardware stop remains uncertain')
+                selected.append((sample,observed))
+        elif protocol==2:
+            # v2 availability is explicit. Unavailable/historical reports are
+            # decoded but never counted as fresh current qualification evidence.
+            candidates=[]
+            for index,sample,block,entry_versions in entries:
+                if 2 not in entry_versions:continue
+                observed=sense.decode(block,sample)
+                if observed.get('sample_available') and observed.get('current_readback'):
+                    o.require((observed['mask']&0x39f)==0x39f and not observed['stop_uncertain'] and
+                        observed['readback_consistent'],
+                        'Current ADC/register evidence is incomplete or hardware stop remains uncertain')
+                    candidates.append((sample,observed))
+            o.require(len(candidates)>=3,'Fewer than three fresh asynchronous ADC/register groups are available')
+            selected=candidates[-3:]
+        o.require(len(selected)>=3,'Fewer than three fresh asynchronous ADC/register groups are available')
+        sense_records.extend(observed for sample,observed in selected)
+        identities=[]
+        for row in sense_records:
+            identities.append(row['sample_sequence'] if row.get('wire_version')==2 else row['sequence'])
+        o.require(len(set(identities))==3,
+            'Boot qualification reused cached auxiliary samples instead of three distinct fresh groups')
+        selected_times=[sample['measured_ms'] for sample,observed in selected]
+        o.require(selected_times[-1]-selected_times[0]>=50000,
+            'Fresh asynchronous evidence did not span a real 50 second interval')
     o.require(not require_route or require_sense,'Route qualification requires the original same-group register samples')
     route_records=[sense.qualify_route(observed) for observed in sense_records] if require_route else []
     ui=re.findall(rb'^I9UI1 ((?:[0-9a-f]{8} ){3}[0-9a-f]{8})\r?$',raw,re.MULTILINE)

@@ -29,6 +29,7 @@
 #include "../../board/samsung/i9100-charge-control.h"
 #include "../../board/samsung/i9100-charge-report.h"
 #include "../../board/samsung/i9100-charge-usb-session.h"
+#include "../../board/samsung/i9100-charge-aux.h"
 #ifndef I9100_CONTROL_TAG
 #define I9100_CONTROL_TAG "0000000000000000"
 #endif
@@ -1047,6 +1048,24 @@ drain:
 	in_poll = 0;
  if(charge_identity)charge_trace_publish(0);
 }
+
+void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out)
+{
+ if(!out)return;
+ memset(out,0,sizeof(*out));
+ out->usb_ok=usb_ok;out->configured=charge_session.configured;out->opened=charge_session.opened;
+ out->state=charge_session.state;out->fault=charge_session.fault;
+ out->had_ready=charge_session.had_ready;out->ready_owed=charge_session.ready_owed;
+ out->ready_pending=charge_session.ready_pending;out->ready_queued=charge_session.ready_queued;
+ out->in_busy=charge_session.in_busy;out->ep1_busy=ep1_busy;
+ out->open_epoch=charge_session.open_epoch;out->ready_epoch=charge_session.ready_epoch;
+ out->setup_sequence=charge_session.setup_sequence;out->ready_at=charge_session.ready_at;
+ out->action_pending=charge_control.action && !charge_action_ready && !charge_control.leased;
+ out->action_ready=charge_action_ready;out->leased=charge_control.leased;
+ out->ep0_state=charge_ep0_state;out->ep0_inflight=charge_ep0_inflight;
+ out->ep0_remaining=charge_ep0_remaining;out->ep0_need_zlp=charge_ep0_need_zlp;
+}
+
 unsigned usbcdc4210_charge_take_recovery(void)
 {
  if(!charge_identity || charge_recovery_used || charge_control.leased || charge_action_ready)return 0;
@@ -1215,8 +1234,8 @@ static void charge_words_report(const char tag[6],const unsigned values[8])
 }
 void usbcdc4210_charge_sense_report(const unsigned timing[8],const unsigned registers[8])
 {
- charge_words_report("I9CS1 ",timing);
- charge_words_report("I9RG1 ",registers);
+ charge_words_report("I9CS2 ",timing);
+ charge_words_report("I9RG2 ",registers);
 }
 void usbcdc4210_charge_policy_report(const unsigned values[8])
 {charge_words_report("I9PS1 ",values);}

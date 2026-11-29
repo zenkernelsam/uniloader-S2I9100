@@ -48,6 +48,7 @@ static void lpm_charge_render_progress(void);
 #include "i9100-charge-screen.h"
 #include "i9100-charge-report.h"
 #include "i9100-charge-sense.h"
+#include "i9100-charge-aux.h"
 #include "i9100-charge-start.h"
 #include "i9100-charge-clock.h"
 #include "main/i9100-charge-handoff.h"
@@ -215,10 +216,12 @@ void usbcdc4210_charge_timed_report(const struct i9100_charge_report *r){
 }
 int i9100_power_charge_adc_read(void*c,unsigned*v){assert(c==&i9100_lpm_hw);*v=974;return 1;}
 void usbcdc4210_charge_sense_report(const unsigned timing[8],const unsigned registers[8]){
- assert(timing[0]==sense_sequence && registers[0]==timing[0]);
- assert(timing[4]==(ticks?0x381U:0U) && timing[5]==(ticks?974U:0xffffffffU));
- assert(timing[6]<=1 && timing[7]<=1);
- assert(((uint64_t)timing[2]<<32|timing[1])==group_report.milliseconds);
+ assert(registers[0]==timing[0]);
+ /* This fixture never grants a completed current-generation READY session.
+  * Auxiliary hardware I/O must therefore stay absent and the report is an
+  * explicit unknown/mask-zero record, not a fake zero-current sample. */
+ assert(timing[0]==0 && timing[4]==0 && timing[5]==0xffffffffU);
+ assert(timing[6]==0 && timing[7]==0);
 }
 void usbcdc4210_charge_policy_report(const unsigned p[8]){
  assert(p[0]==group_report.sequence && p[1]>0 && p[6]<=11 && p[7]<=1);
@@ -261,6 +264,9 @@ void usbcdc4210_charge_boot_report_passive(const unsigned p[8]){
 }
 void usbcdc_poll(void){usb_calls++;
  if(scenario==10 && seconds()>=35 && !remote_issued)ticks+=7200000ULL;
+}
+void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out){
+ memset(out,0,sizeof(*out)); /* No qualified host session in the legacy gate fixture. */
 }
 unsigned usbcdc4210_charge_take_recovery(void){
  if((scenario==25 || scenario==26) && seconds()>=35 && !usb_recovery_taken){usb_recovery_taken=1;return 1;}

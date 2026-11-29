@@ -13,6 +13,17 @@ struct i9100_charge_sense {
  uint32_t gpl2con,gpl2dat,gpl2pud;
  uint64_t started_ns,finished_ns;
 };
+static inline void i9100_charge_sense_copy(struct i9100_charge_sense *out,
+ const struct i9100_charge_sense *sample)
+{
+ out->sequence=sample->sequence;out->mask=sample->mask;out->adc=sample->adc;
+ out->enabled=sample->enabled;out->stop_uncertain=sample->stop_uncertain;
+ out->revision=sample->revision;out->use_sub=sample->use_sub;
+ out->vcell=sample->vcell;out->soc=sample->soc;out->status4=sample->status4;
+ out->mbcctrl2=sample->mbcctrl2;out->muicctrl2=sample->muicctrl2;out->muicstatus2=sample->muicstatus2;
+ out->gpl2con=sample->gpl2con;out->gpl2dat=sample->gpl2dat;out->gpl2pud=sample->gpl2pud;
+ out->started_ns=sample->started_ns;out->finished_ns=sample->finished_ns;
+}
 static int i9100_charge_sense_capture(struct i9100_charge_sense *sample,
  const struct i9100_power_state *battery,struct i9100_power_hw *hw,unsigned sequence)
 {
@@ -65,5 +76,44 @@ static void i9100_charge_sense_words(const struct i9100_charge_sense *sample,
  registers[4]=sample->muicctrl2|(sample->muicstatus2<<8)|
   ((sample->revision&255U)<<16)|((sample->use_sub&1U)<<24);
  registers[5]=sample->gpl2con;registers[6]=sample->gpl2dat;registers[7]=sample->gpl2pud;
+}
+#define I9100_CHARGE_SENSE_V2_UNKNOWN 0U
+#define I9100_CHARGE_SENSE_V2_CURRENT 1U
+#define I9100_CHARGE_SENSE_V2_HISTORICAL 2U
+/* Version 2 keeps the timed status report ID separate from the independent
+ * asynchronous sample ID. Registers pack VCELL/SOC into one word so report,
+ * sample and all original readbacks remain explicit in eight words. */
+static inline void i9100_charge_sense_words_v2(const struct i9100_charge_sense *sample,
+ unsigned report_sequence,unsigned availability,unsigned timing[8],unsigned registers[8])
+{
+ uint64_t started_ms=sample->started_ns/1000000ULL;
+ uint64_t duration_us=sample->finished_ns>=sample->started_ns?
+  (sample->finished_ns-sample->started_ns)/1000ULL:~(uint64_t)0;
+ unsigned duration=duration_us>0xffffffffU?0xffffffffU:(unsigned)duration_us;
+ unsigned sample_sequence=sample->sequence,mask=sample->mask,adc=sample->adc;
+ unsigned enabled=sample->enabled&1U,uncertain=sample->stop_uncertain&1U;
+ unsigned vcell=sample->vcell&0xffffU,soc=sample->soc&0xffffU;
+ unsigned status4=sample->status4&0xffU,mbcctrl2=sample->mbcctrl2&0xffU;
+ unsigned muicctrl2=sample->muicctrl2&0xffU,muicstatus2=sample->muicstatus2&0xffU;
+ unsigned revision=sample->revision&255U,use_sub=sample->use_sub&1U;
+ uint32_t gpl2con=sample->gpl2con,gpl2dat=sample->gpl2dat,gpl2pud=sample->gpl2pud;
+ if(availability==I9100_CHARGE_SENSE_V2_UNKNOWN){
+  /* Unavailability is a complete state, not a partially erased sample. Keep
+   * only the timed report identity; erase sample identity/time/mask/state and
+   * emit the same readback sentinels produced by the unknown initializer. */
+  sample_sequence=0;started_ms=0;duration=0;mask=0;adc=0xffffffffU;
+  enabled=uncertain=0;vcell=soc=0xffffU;
+  status4=mbcctrl2=muicctrl2=muicstatus2=0xffU;revision=use_sub=0;
+  gpl2con=gpl2dat=gpl2pud=0xffffffffU;
+ }
+ timing[0]=report_sequence;timing[1]=sample_sequence;
+ timing[2]=(unsigned)started_ms;timing[3]=(unsigned)(started_ms>>32);
+ timing[4]=duration;timing[5]=mask;timing[6]=adc;
+ timing[7]=enabled|(uncertain<<1)|((availability&3U)<<8);
+ registers[0]=report_sequence;registers[1]=sample_sequence;
+ registers[2]=(vcell<<16)|soc;
+ registers[3]=status4|(mbcctrl2<<8);
+ registers[4]=muicctrl2|(muicstatus2<<8)|(revision<<16)|(use_sub<<24);
+ registers[5]=gpl2con;registers[6]=gpl2dat;registers[7]=gpl2pud;
 }
 #endif

@@ -22,6 +22,7 @@ static void lpm_charge_render_progress(void);
 #include "i9100-charge-screen.h"
 #include "i9100-charge-report.h"
 #include "i9100-charge-sense.h"
+#include "i9100-charge-aux.h"
 #include "i9100-charge-start.h"
 #include <main/i9100-boot-charge.h>
 #include <main/i9100-charge-handoff.h>
@@ -567,6 +568,7 @@ void i9100_standalone_charge_gate(void)
  extern void usbcdc4210_charge_identity(int);
  extern void usbcdc4210_charge_timed_report(const struct i9100_charge_report *);
  extern void usbcdc4210_charge_sense_report(const unsigned[8],const unsigned[8]);
+ extern void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *);
  extern void usbcdc4210_charge_policy_report(const unsigned[8]);
  extern void usbcdc4210_charge_download_report(const unsigned[8]);
  extern void usbcdc4210_charge_screen_report(unsigned,unsigned,unsigned,unsigned);
@@ -577,6 +579,8 @@ void i9100_standalone_charge_gate(void)
  usbcdc4210_charge_identity(1);usbcdc4210_init();
 #endif
  uint64_t next_report=0,pressed=0,show_until=lpm_ticks()+720000000U;unsigned report_sequence=0;
+ struct i9100_charge_sense latest_sense;struct i9100_charge_aux aux={0};unsigned sense_reported_sequence=0;
+ i9100_charge_sense_unknown(&latest_sense);
  unsigned window=0,blanked=0;
  i9100_charge_renderer_reset(); /* Normal boot may have reused this scanout. */
  struct i9100_charge_screen screen={0};unsigned screen_ok=lpm_screen_bind(&screen,&window),animation=0,drawn=0;
@@ -647,6 +651,13 @@ void i9100_standalone_charge_gate(void)
    if(panel.qualified && panel.stage==I9P_FAULT)boot_ready=0;
 #endif
    usbcdc4210_charge_set_boot_ready(boot_ready);
+   struct i9100_charge_aux_session aux_session;
+   usbcdc4210_charge_aux_session(&aux_session);
+   unsigned aux_safe=!i9100_lpm_boot_fault && i9100_lpm_battery.valid && i9100_lpm_battery.present &&
+    i9100_lpm_battery.connected && !i9100_lpm_battery.stop_uncertain &&
+    !i9100_lpm_battery.thermal_block && !remote_action;
+   unsigned aux_published=i9100_charge_aux_progress(&aux,&latest_sense,&i9100_lpm_battery,&i9100_lpm_hw,&aux_session,aux_safe);
+   if(aux_published==1)next_report=0;
    if(now>=next_report){
     /* Freeze EVERY policy field before the first USB writer can call the
      * supervisor again. Sending this group remains interruptible by safe
@@ -657,8 +668,8 @@ void i9100_standalone_charge_gate(void)
     memcpy(&observed_gate,start_gate,sizeof(observed_gate));
     unsigned observed_polls=i9100_lpm_boot_polls;
     uint64_t observed_ticks=i9100_lpm_boot_sample_ticks,observed_next=i9100_lpm_boot_next;
-    struct i9100_charge_sense sense;
-    i9100_charge_sense_capture(&sense,&observed,&i9100_lpm_hw,++report_sequence);
+    struct i9100_charge_sense sense;i9100_charge_sense_copy(&sense,&latest_sense);
+    ++report_sequence;
     uint64_t measured=lpm_ticks();
     if(lpm_clock_failed()){i9100_boot_charge_service();continue;}
     next_report=measured+720000000U;
@@ -671,7 +682,15 @@ void i9100_standalone_charge_gate(void)
     report.elapsed_seconds=i9100_power_elapsed(observed.charge_start,
       observed.charge_elapsed_base,measured/24U*1000U)/1000000000ULL;
     unsigned sense_timing[8],sense_registers[8];
-    i9100_charge_sense_words(&sense,sense_timing,sense_registers);
+    unsigned sense_availability=I9100_CHARGE_SENSE_V2_UNKNOWN;
+    if(sense.sequence && sense.mask && sense.finished_ns>=sense.started_ns){
+     uint64_t finished_ms=sense.finished_ns/1000000ULL,measured_ms=measured/24000U;
+     unsigned fresh=finished_ms<=measured_ms && measured_ms-finished_ms<=1502U;
+     sense_availability=sense.sequence!=sense_reported_sequence && fresh?
+      I9100_CHARGE_SENSE_V2_CURRENT:I9100_CHARGE_SENSE_V2_HISTORICAL;
+    }
+    i9100_charge_sense_words_v2(&sense,report.sequence,sense_availability,sense_timing,sense_registers);
+    if(sense_availability==I9100_CHARGE_SENSE_V2_CURRENT)sense_reported_sequence=sense.sequence;
     unsigned policy[8]={report_sequence,observed_polls,(unsigned)observed_ticks,(unsigned)(observed_ticks>>32),
       (unsigned)observed_next,(unsigned)(observed_next>>32),observed_gate.samples,boot_ready};
     unsigned download[8]={report_sequence,i9100_lpm_download_attempts,i9100_lpm_download_denied,
