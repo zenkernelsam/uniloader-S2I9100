@@ -50,6 +50,8 @@ parser.add_argument('--ios6-hid', action=argparse.BooleanOptionalAction, default
 parser.add_argument('--input-test', action='store_true')
 parser.add_argument('--aks-development', action='store_true')
 parser.add_argument('--setup-dev-finish',action='store_true')
+parser.add_argument('--mali-v2', action='store_true')
+parser.add_argument('--display-zc', action='store_true')
 parser.add_argument('--emmc-root-profile',type=Path,help='Explicit reviewed internal-root contract; paired source integrations required')
 args = parser.parse_args()
 if args.va_file_events and (not args.xpc_diag or not args.ios6_hid):
@@ -113,6 +115,17 @@ objects = ['pexpert/i9100_usbcdc.o', 'pexpert/i9100_timer.o', 'pexpert/pe_exynos
            'iokit/IOS7LeoHFSFile.cpo','iokit/IOS7I9100SDMMC.cpo','iokit/i9100_sdmmc.o',
            'iokit/i9100_power.o', 'iokit/i9100_power_bus.o', 'iokit/IOS7I9100Power.cpo',
            'osfmk/vm_map.o', 'osfmk/vm_user.o', 'osfmk/mach_kernelrpc.o', 'bsd/kern_exit.o', 'osfmk/pmap.o']
+if args.mali_v2 or args.display_zc:
+    objects.extend(name for name in (
+        'iokit/IOS7I9100Mali.cpo',
+        'iokit/i9100_mali.o',
+        'iokit/i9100_mali_v2.o',
+        'iokit/i9100_mali_pm.o',
+        'iokit/i9100_mali_quad.o',
+        'iokit/i9100_mali_display_bridge.o',
+        'iokit/IOS7LeoDisplay.cpo',
+        'pexpert/pe_exynos4210_i9100.o',
+    ) if name not in objects)
 if args.emmc_root_profile:
     import importlib.util,json
     spec=importlib.util.spec_from_file_location('emmc_contract',Path(__file__).with_name('emmc-boot-contract.py'))
@@ -170,5 +183,7 @@ subprocess.run([sys.executable, repo / 'scripts/i9100/package-oneshot.py', '--ke
                 *(['--ios6-hid'] if args.ios6_hid else []),
                 *(['--input-test'] if args.input_test else []),
                 *(['--aks-development'] if args.aks_development else []),
-                *(['--setup-dev-finish'] if args.setup_dev_finish else [])], check=True)
+                *(['--setup-dev-finish'] if args.setup_dev_finish else []),
+                *(['--mali-v2'] if args.mali_v2 else []),
+                *(['--display-zc'] if args.display_zc else [])], check=True)
 print('OFFLINE READY:', package, flush=True)

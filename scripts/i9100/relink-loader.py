@@ -67,6 +67,8 @@ def main():
     parser.add_argument('--input-test', action='store_true')
     parser.add_argument('--aks-development', action='store_true')
     parser.add_argument('--setup-dev-finish',action='store_true')
+    parser.add_argument('--mali-v2', action='store_true')
+    parser.add_argument('--display-zc', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -173,6 +175,10 @@ def main():
         parser.error('--aks-development requires --control')
     if args.setup_dev_finish and (not args.control or not args.aks_development or not args.ios6_hid):
         parser.error('--setup-dev-finish requires control, iOS6 and the explicit AKS development state')
+    if args.mali_v2 and not args.control:
+        parser.error('--mali-v2 requires --control')
+    if args.display_zc and not args.control:
+        parser.error('--display-zc requires --control')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -279,6 +285,10 @@ def main():
                 command.append('-DI9100_PANIC_RECOVERY_BUILD=1')
             if args.panic_test:
                 command.append('-DI9100_PANIC_TEST_BUILD=1')
+            if args.mali_v2:
+                command.append('-DI9100_MALI_V2_BUILD=1')
+            if args.display_zc:
+                command.append('-DI9100_DISPLAY_ZC_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:

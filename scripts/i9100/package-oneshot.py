@@ -79,6 +79,10 @@ def main():
     parser.add_argument('--input-test', action='store_true',help='Explicit bounded serial input tests; idle until requested')
     parser.add_argument('--aks-development', action='store_true',help='Explicit S2 no-passcode state; no secure keys')
     parser.add_argument('--setup-dev-finish',action='store_true',help='Only matched iOS6 Setup uses its native completion/notification path')
+    parser.add_argument('--mali-v2', action='store_true',
+                        help='Opt-in Mali-400 MP4 ABI v2 kernel boot-arg (mali_v2=1; default off)')
+    parser.add_argument('--display-zc', action='store_true',
+                        help='Opt-in display dual-fence zero-copy kernel boot-arg (display_zc=1; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -175,6 +179,10 @@ def main():
         parser.error('--aks-development requires --control')
     if args.setup_dev_finish and (not args.control or not args.aks_development or not args.ios6_hid):
         parser.error('--setup-dev-finish requires control, iOS6 and explicit AKS development state')
+    if args.mali_v2 and not args.control:
+        parser.error('--mali-v2 requires --control')
+    if args.display_zc and not args.control:
+        parser.error('--display-zc requires --control')
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -260,6 +268,10 @@ def main():
         raise RuntimeError('Kernel lacks the explicit native Setup completion capability')
     if args.panel_sleep and b'i9100panelsleep\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit panel sleep capability')
+    if args.mali_v2 and b'mali_v2\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit Mali-400 v2 boot-arg capability')
+    if args.display_zc and b'display_zc\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit display zero-copy boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -325,6 +337,8 @@ def main():
         *(['--input-test'] if args.input_test else []),
         *(['--aks-development'] if args.aks_development else []),
         *(['--setup-dev-finish'] if args.setup_dev_finish else []),
+        *(['--mali-v2'] if args.mali_v2 else []),
+        *(['--display-zc'] if args.display_zc else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -389,6 +403,8 @@ def main():
     assert (b'i9100uicanvas=360' in data) == bool(args.ui_canvas)
     assert (b'i9100nosound=1' in data) == args.system_sounds_unavailable
     assert (b'i9100panelsleep=1' in data) == args.panel_sleep
+    assert (b'mali_v2=1' in data) == args.mali_v2
+    assert (b'display_zc=1' in data) == args.display_zc
     assert 'S2I9100-OS6'.encode('utf-16le') in data
     symbols = subprocess.check_output(['arm-none-eabi-nm','-n',str(build/'uniLoader.o')],text=True)
     (output/'loader-symbols.txt').write_text(symbols)
@@ -504,6 +520,8 @@ def main():
         'input_test_commands': args.input_test,
         'aks_development_state_only': args.aks_development,
         'setup_development_finish': args.setup_dev_finish,
+        'mali_v2': args.mali_v2,
+        'display_zc': args.display_zc,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),
