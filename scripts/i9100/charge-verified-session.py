@@ -78,7 +78,7 @@ def qualify_observation(directory,manifest):
         manifest.get('standalone_charge_art') is not None,manifest.get('standalone_charge_transport') is True,
         manifest.get('standalone_charge_sense') is True,manifest.get('standalone_charge_dirty_regions') is True,
         manifest.get('standalone_charge_single_owner') is True,manifest.get('standalone_charge_download_stop') is True,
-        manifest.get('charge_route_control_version')==1,True,True)
+        manifest.get('standalone_charge_sense') is True and manifest.get('charge_route_control_version')==1,True,True)
     # Buffered startup logs do not prove continuous monitoring now. Require
     # the final device groups to have arrived across a real host interval.
     samples=[row for row in value['summary']['samples'] if row['version']==2][-3:]

@@ -366,6 +366,24 @@ def qualify_stop_confirmation(charge):
         limit='Last Power policy disable/readback and sample status; no net current inferred')
 
 def verify_deployment(directory,package,manifest,completed_capture=None):
+    if not (directory/'armed.json').is_file() and (directory/'plan.json').is_file():
+        # Completed odin-loop one-time KERNEL plan evidence, without the
+        # supervised relay wrapper. The plan directory itself is the proof:
+        # schema-checked plan.json, started.json, a timeline ending in DONE,
+        # the matching control tag and the exact reviewed zImage bytes.
+        # The supervised relay path below is unchanged and remains the only
+        # way to resume a live capture owner.
+        o.require(completed_capture is None,'Odin-loop plan evidence takes no alternate capture opener')
+        o.require((directory/'started.json').is_file() and (directory/'timeline.jsonl').is_file(),
+            'Odin-loop plan evidence misses started.json or timeline.jsonl')
+        plan=o.Plan(directory/'plan.json',o.sha(directory/'plan.json'))
+        timeline=rows(directory/'timeline.jsonl')
+        o.require(plan.data['control_tag']==manifest['control_tag'] and timeline and timeline[-1]['phase']=='DONE',
+            'Reviewed one-time odin-loop deployment did not finish successfully')
+        zimage=directory/'zImage'
+        o.require(zimage.is_file() and o.sha(zimage)==manifest['artifacts']['zImage']['sha256'],
+            'Odin-loop deployed zImage differs from the reviewed package')
+        return
     armed=json.loads((directory/'armed.json').read_text(encoding='utf-8'))
     o.require(Path(armed['package']).resolve()==package and armed['kernel_sha']==manifest['artifacts']['zImage']['sha256'],
         'Deployment relay package differs')
@@ -433,7 +451,8 @@ def run_roundtrip(package,manifest,out,record,child=r.run_child,host=None):
         manifest.get('standalone_panel_recovery') is True,require_art,manifest.get('standalone_charge_transport') is True,
         manifest.get('standalone_charge_sense') is True,manifest.get('standalone_charge_dirty_regions') is True,
         manifest.get('standalone_charge_single_owner') is True,manifest.get('standalone_charge_download_stop') is True,
-        manifest.get('charge_route_control_version')==1,require_preflight,require_preflight)
+        manifest.get('standalone_charge_sense') is True and manifest.get('charge_route_control_version')==1,
+        require_preflight,require_preflight)
     o.save(out/'charger-qualified.json',evidence);record('CHARGER_QUALIFIED',measured_interval_ms=evidence['measured_interval_ms'])
     if manifest.get('standalone_charge_shutdown_epoch') is True:
         epoch=shutdown_epoch_logs((command_capture/'received.bin').read_bytes())
@@ -488,7 +507,7 @@ def run_roundtrip(package,manifest,out,record,child=r.run_child,host=None):
         charger_download_stop_verified=manifest.get('standalone_charge_download_stop') is True,
         pre_halt_rtc_verified=require_preflight,
         charger_liveness_verified=require_preflight,
-        charger_route_readback_verified=manifest.get('charge_route_control_version')==1,
+        charger_route_readback_verified=manifest.get('standalone_charge_sense') is True and manifest.get('charge_route_control_version')==1,
         writes_to_flash=0,physical_power_key_verified=False,energy_balance_verified=False)
 
 def main():
@@ -530,7 +549,8 @@ def main():
         record('WAIT_DEPLOYMENT',relay=str(directory),writes_to_flash=0)
         try:
             completed=o.confined(a.completed_capture,o.REPO/'out') if a.completed_capture else None
-            if completed is None and not wait_resumed(directory,a.wait_seconds,record):return
+            odin_plan_evidence=not (directory/'armed.json').is_file() and (directory/'plan.json').is_file()
+            if completed is None and not odin_plan_evidence and not wait_resumed(directory,a.wait_seconds,record):return
             verify_deployment(directory,package,manifest,completed)
             if completed is not None:record('COMPLETED_DEPLOYMENT_CONTINUED',capture=str(completed),writes_to_flash=0,
                 meaning='Successful KERNEL plan and separate normal capture verified; old relay STOP retained')

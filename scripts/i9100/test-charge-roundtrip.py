@@ -318,7 +318,7 @@ for scenario in ('success','no-draw','no-blank','wrong-tag','gap','wrong-format'
                  'policy-bad-cadence','policy-samples','policy-duplicate','policy-partial',
                  'download-stop-success','download-stop-missing','download-stop-denied','download-stop-uncertain',
                  'download-stop-mismatch','download-stop-invalid-count','download-stop-partial','download-stop-newline',
-                 'route-success','route-accessory','route-low-power','route-no-pump','route-pull','route-missing-muic'):
+                 'route-success','route-accessory','route-low-power','route-no-pump','route-pull','route-missing-muic','routever-nosense-success'):
     directory=out/scenario;directory.mkdir();calls=[];records=[]
     class Host:
         def inventory(self):return [device]
@@ -361,10 +361,11 @@ for scenario in ('success','no-draw','no-blank','wrong-tag','gap','wrong-format'
     if scenario.startswith('stop-'):actual_manifest=dict(manifest,standalone_charge_handoff=True,charge_stop_confirmation=True)
     if scenario.startswith('sense-'):actual_manifest=dict(manifest,standalone_charge_sense=True)
     if scenario.startswith('route-'):actual_manifest=dict(manifest,standalone_charge_sense=True,charge_route_control_version=1)
+    if scenario.startswith('routever-nosense-'):actual_manifest=dict(manifest,charge_route_control_version=1)
     if scenario.startswith('policy-'):actual_manifest=dict(manifest,standalone_charge_single_owner=True)
     if scenario.startswith('download-stop-'):actual_manifest=dict(manifest,standalone_charge_download_stop=True)
     if scenario.startswith('preflight-'):actual_manifest=dict(manifest,standalone_charge_first_packet_liveness=True)
-    expected_success=scenario in ('success','preflight-success','art-success','art-transport-success','art-dirty-success','handoff-success','deadline-success','epoch-success','epoch-full','stop-success','sense-success','policy-success','download-stop-success','route-success','route-accessory')
+    expected_success=scenario in ('success','preflight-success','art-success','art-transport-success','art-dirty-success','handoff-success','deadline-success','epoch-success','epoch-full','stop-success','sense-success','policy-success','download-stop-success','route-success','route-accessory','routever-nosense-success')
     try:m.run_roundtrip(package,actual_manifest,directory,lambda phase,**row:records.append(dict(phase=phase,**row)),child,Host())
     except (ValueError,RuntimeError,FileNotFoundError):assert not expected_success
     else:
@@ -450,6 +451,35 @@ positive_rows=[row for row in qualify_matrix if row['expected']]
 assert len(positive_rows)==2 and all(len(row['identities'])==3 and len(set(row['identities']))==3 for row in positive_rows)
 assert any(row['wire_versions']==[1,1,1] for row in positive_rows) and any(row['wire_versions']==[2,2,2] for row in positive_rows)
 (out/'qualify-matrix.json').write_text(json.dumps(dict(result='PASS',rows=qualify_matrix,hardware=False),indent=2)+'\n')
+
+# ---- odin-loop completed plan evidence adaptation (positive + negatives) ----
+import shutil
+odin_src=repo/'out/automation/plan-20261129-081835-30967de2'
+assert (odin_src/'plan.json').is_file() and not (odin_src/'armed.json').exists(),'real completed odin-loop plan fixture missing'
+zin_sha=hashlib.sha256((odin_src/'zImage').read_bytes()).hexdigest()
+odin_manifest={'control_tag':'347908d610897fd7','artifacts':{'zImage':{'sha256':zin_sha}}}
+odin_rows=[]
+def odin_case(name,directory,manifest,expected):
+    error='';accepted=False
+    try:m.verify_deployment(directory,directory,manifest);accepted=True
+    except (ValueError,RuntimeError,FileNotFoundError) as e:error=str(e)[:120]
+    row=dict(scenario=name,accepted=accepted,expected=expected,error=error,pass__=accepted==expected,hardware=False)
+    odin_rows.append(row);return row
+odin_case('odin-positive',odin_src,odin_manifest,True)
+odin_case('odin-wrong-control-tag',odin_src,dict(odin_manifest,control_tag='0'*16),False)
+odin_case('odin-wrong-zimage-sha',odin_src,{'control_tag':'347908d610897fd7','artifacts':{'zImage':{'sha256':'0'*64}}},False)
+neg=out/'odin-missing-started'
+if neg.exists():shutil.rmtree(neg)
+shutil.copytree(odin_src,neg,ignore=shutil.ignore_patterns('started.json'))
+odin_case('odin-missing-started',neg,odin_manifest,False)
+neg2=out/'odin-not-done'
+if neg2.exists():shutil.rmtree(neg2)
+shutil.copytree(odin_src,neg2)
+lines=(neg2/'timeline.jsonl').read_text().splitlines()
+(neg2/'timeline.jsonl').write_text(chr(10).join(lines[:-1])+chr(10))
+odin_case('odin-not-done',neg2,odin_manifest,False)
+assert all(row['pass__'] for row in odin_rows),'odin-loop adaptation matrix failed: '+repr(odin_rows)
+(out/'odin-matrix.json').write_text(json.dumps(dict(result='PASS',rows=odin_rows,hardware=False),indent=2)+chr(10))
 
 directory=out/'expired-relay';directory.mkdir();write_events(directory/'events.jsonl',[dict(phase='WAIT_EXPIRED')])
 records=[];assert not m.wait_resumed(directory,60,lambda phase,**data:records.append(dict(phase=phase,**data)))
