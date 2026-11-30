@@ -294,7 +294,12 @@ static int lpm_timer_init(void)
  if(!lpm_mct_write(0x240,256,1U<<16))return 0;
  uint64_t before=lpm_ticks();unsigned n;
  for(n=0;n<65536 && lpm_ticks()==before;n++);
- if(n==65536)return 0;
+ /* The advance proof is void if the clock faulted mid-loop: a stalled clock
+  * trips the i9c STOPPED protection exactly around the same iteration count,
+  * after which reads return 0 — different from a nonzero 'before' — and the
+  * loop would exit early looking like progress. Refuse the timer outright;
+  * a dead clock can never prove a future comparator. */
+ if(n==65536 || lpm_clock_failed())return 0;
  uint64_t match=lpm_ticks()+240000U;
  if(!lpm_mct_write(0x200,(uint32_t)match,1) ||
     !lpm_mct_write(0x204,(uint32_t)(match>>32),2) ||

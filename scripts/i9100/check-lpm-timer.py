@@ -77,7 +77,11 @@ static void model_wait(void){
 static void reset(void){memset(mct,0,sizeof(mct));memset(dist,0,sizeof(dist));memset(cpu,0,sizeof(cpu));
  memset(enabled,255,sizeof(enabled));dist[1]=4;cpu[5]=255;ticks=10;stall=stuck=masked=waits=acks=0;
  pending=active=drop_enable=drop_target=drop_priority=drop_config=drop_dist=drop_cpu=drop_mask=drop_binary=drop_incr=no_delivery=0;
- i9100_lpm_timer_ready=i9100_lpm_timer_rearms=i9100_lpm_timer_faults=0;}
+ i9100_lpm_timer_ready=i9100_lpm_timer_rearms=i9100_lpm_timer_faults=0;
+ /* The shared charge clock rejects backwards time as a hardware fault.
+  * Each harness reset models a fresh boot, so the clock bookkeeping must
+  * restart together with the rewound model counter. */
+ memset((void *)&i9100_lpm_clock,0,sizeof i9100_lpm_clock);}
 int main(void){
  alarm(10);
  struct i9100_charge_screen screen={0};unsigned window=0;
@@ -143,7 +147,7 @@ int main(void){
  reset();active=1;cpu[5]=0x80;assert(lpm_timer_init());
  lpm_sleep_tick();assert(!waits && active && !acks && cpu[5]==0x80);
  reset();assert(lpm_timer_init());stuck=1;
- lpm_sleep_tick();assert(!waits && i9100_lpm_timer_faults==1);
+ lpm_sleep_tick();assert(!waits && i9100_lpm_clock.fault==I9C_STOPPED && !i9100_lpm_timer_faults);
 #endif
  puts("PASS bounded production polling and opt-in modeled WFI route; no physical wait-return or net current inferred");
 }
