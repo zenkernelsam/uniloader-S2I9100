@@ -144,6 +144,8 @@ static void ring_push(const char *s);
 #define GINTSTS_IEPINT		(1u << 18)
 #define GINTSTS_ENUMDONE	(1u << 13)
 #define GINTSTS_USBRST		(1u << 12)
+#define GINTSTS_USBSUSP		(1u << 11)
+#define GINTSTS_ERLYSUSP	(1u << 10)
 #define GINTSTS_RXFLVL		(1u << 4)
 
 #define DXEPCTL_EPENA		(1u << 31)
@@ -889,6 +891,30 @@ void usbcdc_poll(void)
 	if (!st)
 		goto drain;
  if(!charge_identity)GINTSTS=st; /* Preserve ordinary loader behavior. */
+
+	/* Link power events are orthogonal to endpoint traffic: service them
+	 * before any endpoint dispatch (USBRST below can return early).  The
+	 * pre-fix charge path never ACKed ErlySusp and never ran any resume
+	 * recovery, so a host selective suspend left ErlySusp latched forever
+	 * and the first post-resume SETUP (SET_CONTROL_LINE_STATE / DTR) had
+	 * no armed EP0-OUT to land on.  Scoped to the charger identity; the
+	 * ordinary loader path keeps its wholesale clear above. */
+	if (charge_identity && (st & (GINTSTS_USBSUSP | GINTSTS_ERLYSUSP))) {
+		/* Both bits latch on the event edge only: once ACKed they stay
+		 * clear until the next suspend, so this publishes exactly once
+		 * per suspend entry. */
+		USB_GINT_ACK(st & (GINTSTS_USBSUSP | GINTSTS_ERLYSUSP));
+		charge_trace_publish(1);
+	}
+	if (charge_identity && (st & GINTSTS_WKUPINT)) {
+		USB_GINT_ACK(GINTSTS_WKUPINT);
+		/* Resume recovery: ungate the core clock in case anything in the
+		 * suspend path latched the gate, then re-arm EP0-OUT so the next
+		 * control SETUP is received instead of dropped. */
+		PCGCCTL = 0;
+		ep0_out_rearm();
+		charge_trace_publish(1);
+	}
 
 	if (st & GINTSTS_USBRST){
         if(charge_identity)USB_GINT_ACK(GINTSTS_USBRST);
