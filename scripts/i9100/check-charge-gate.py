@@ -123,7 +123,12 @@ static uint32_t lpm_read(unsigned base,unsigned off){
   if((scenario==1 || scenario==6 || scenario==7 || scenario==9) && seconds()>=35 && seconds()<38)return 0x7f;
   return 0xff;
  }
- if(base==0x11000000 && off==0xc64)return scenario==24 && seconds()>=35 && seconds()<38?0xdf:0xff;
+ if(base==0x11000000 && off==0xc64){
+  if(scenario==29 && seconds()>=35 && seconds()<38){
+   if(!first_key_seen)first_key_seen=ticks;last_key_seen=ticks;return 0xdf;
+  }
+  return scenario==24 && seconds()>=35 && seconds()<38?0xdf:0xff;
+ }
  if(base==0x10020000 && off==0x330c)return 256;
  if(base==0x11c00000){
   if(off==0x20)return 0;
@@ -341,9 +346,9 @@ int main(int argc,char **argv){
  alarm(20); /* A stuck offline model cannot hold a CPU indefinitely. */
  for(scenario=1;scenario<=
 #ifdef I9100_PANEL_SLEEP_BUILD
- 28
+ 29
 #else
- 28
+ 29
 #endif
  ;scenario++){
   fprintf(stderr,"SCENARIO %u begin\n",scenario);fflush(stderr);
@@ -431,7 +436,7 @@ int main(int argc,char **argv){
    assert(result==1 && slow_sample && first_key_seen && i9100_lpm_boot_active);
    assert(ticks-first_key_seen>=48000000ULL); /* Two actual seconds after key observation. */
   }
-  if(scenario==18 || scenario==19){
+  if(scenario==18 || scenario==19 || scenario==29){
    assert(result==3 && first_key_seen && unblank_ticks && stops==1);
    assert(last_blank_ticks>=unblank_ticks+720000000ULL && last_blank_ticks>=last_key_seen+720000000ULL);
    assert(!pmu2 && !pmu3); /* A real short wake does not start the kernel. */

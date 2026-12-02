@@ -602,7 +602,7 @@ void i9100_standalone_charge_gate(void)
  if(!screen_ok && (lpm_read(0x11c00000U,0x28)&1U))window=2;
  unsigned winmap=0x180+window*4,saved_map=lpm_read(0x11c00000U,winmap);
  uint64_t next_draw=0,remote_deadline=0;unsigned remote_action=0;
- struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;unsigned denied_press=0,download_held=0;
+ struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;unsigned denied_press=0,download_held=0,wake_failed_held=0;
  unsigned detach_pending=0;
  unsigned clock_reported=0;
  for(;;){
@@ -774,9 +774,12 @@ void i9100_standalone_charge_gate(void)
   if(!(keys&1U) && !(home&(1U<<5))){
    if(!download_held){download_held=1;(void)lpm_download();}
   }else download_held=0;
-  if(!(keys&(1U<<7))){if(!pressed)pressed=now;
+  unsigned power_held=!(keys&(1U<<7));
+  unsigned home_wake=!(home&(1U<<5)) && (keys&1U);
+  if(power_held && !pressed)pressed=now;
+  if(power_held || home_wake){
    show_until=now+720000000U;
-   if(blanked){
+   if(blanked && !wake_failed_held){
 #ifdef I9100_PANEL_SLEEP_BUILD
     if(lpm_panel_awake(&panel)){
 #endif
@@ -786,9 +789,11 @@ void i9100_standalone_charge_gate(void)
      lpm_write(0x11c00000U,0x1a4,3);blanked=0;
      now=lpm_ticks();show_until=now+720000000U;
 #ifdef I9100_PANEL_SLEEP_BUILD
-    }
+    }else wake_failed_held=1;
 #endif
    }
+  }else wake_failed_held=0;
+  if(power_held){
    if(now-pressed>=48000000U && !i9100_lpm_boot_fault && i9100_charge_start_ready(start_gate,lpm_now(0)) && !denied_press){
 #ifdef I9100_PANEL_SLEEP_BUILD
     if(!lpm_panel_awake(&panel)){(void)lpm_download();continue;}

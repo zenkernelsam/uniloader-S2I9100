@@ -34,6 +34,16 @@ static int i9100_panel_mode(struct i9100_panel_sleep *p,unsigned mask,unsigned e
   * in the requested mask is set. Preserve the actual byte for diagnosis. */
  p->mode=mode;return mode!=0xff && (mode&mask)==expected?0:I9P_ERROR_MODE;
 }
+static int i9100_panel_mode_wait(struct i9100_panel_sleep *p,unsigned mask,unsigned expected,
+ unsigned retries,unsigned delay_ms)
+{
+ int result=i9100_panel_mode(p,mask,expected);
+ for(unsigned n=0;result==I9P_ERROR_MODE && n<retries;n++){
+  p->io.wait_ms(p->io.cookie,delay_ms);
+  result=i9100_panel_mode(p,mask,expected);
+ }
+ return result;
+}
 static int i9100_panel_probe(struct i9100_panel_sleep *p)
 {
  if(!p || !p->io.read_byte || !p->io.command || !p->io.scanout_read || !p->io.scanout_write ||
@@ -83,11 +93,11 @@ static int i9100_panel_restore_awake(struct i9100_panel_sleep *p)
  }
  if(!(p->mode&0x10U)){
   ++p->recovery_commands;result=i9100_panel_issue(p,0x11);if(result)goto failed;
-  p->io.wait_ms(p->io.cookie,120);result=i9100_panel_mode(p,0x10,0x10);if(result)goto failed;
+  p->io.wait_ms(p->io.cookie,120);result=i9100_panel_mode_wait(p,0x10,0x10,1,20);if(result)goto failed;
  }
  if(!(p->mode&4U)){
   ++p->recovery_commands;result=i9100_panel_issue(p,0x29);if(result)goto failed;
-  result=i9100_panel_mode(p,0x14,0x14);if(result)goto failed;
+  result=i9100_panel_mode_wait(p,0x14,0x14,2,20);if(result)goto failed;
  }
  if(p->io.scanout_read(p->io.cookie)!=original){result=I9P_ERROR_SCANOUT;goto failed;}
  p->stage=I9P_AWAKE;p->cleanup_error=0;return 0;
@@ -109,7 +119,7 @@ static int i9100_panel_sleep_change(struct i9100_panel_sleep *p,unsigned active)
   p->saved_scanout=p->io.scanout_read(p->io.cookie);
   if(p->saved_scanout==0xffffffffU || (p->saved_scanout&3U)!=3U){result=I9P_ERROR_SCANOUT;goto fault;}
   result=i9100_panel_issue(p,0x28);if(result)goto fault;
-  result=i9100_panel_mode(p,4,0);if(result)goto fault;p->stage=I9P_OFF;
+  result=i9100_panel_mode_wait(p,4,0,2,20);if(result)goto fault;p->stage=I9P_OFF;
   result=i9100_panel_issue(p,0x10);if(result)goto fault;
   p->io.wait_ms(p->io.cookie,120);
   result=i9100_panel_mode(p,0x14,0);if(result)goto fault;p->stage=I9P_SLEEP;
@@ -132,13 +142,15 @@ static int i9100_panel_sleep_change(struct i9100_panel_sleep *p,unsigned active)
  p->io.scanout_write(p->io.cookie,p->saved_scanout);
  if(p->io.scanout_read(p->io.cookie)!=p->saved_scanout){result=I9P_ERROR_SCANOUT;goto fault;}
  result=i9100_panel_issue(p,0x11);if(result)goto fault;
- p->io.wait_ms(p->io.cookie,120);result=i9100_panel_mode(p,0x10,0x10);if(result)goto fault;
+ p->io.wait_ms(p->io.cookie,120);result=i9100_panel_mode_wait(p,0x10,0x10,1,20);if(result)goto fault;
  result=i9100_panel_issue(p,0x29);if(result)goto fault;
- result=i9100_panel_mode(p,0x14,0x14);if(result)goto fault;
+ result=i9100_panel_mode_wait(p,0x14,0x14,2,20);if(result)goto fault;
  p->stage=I9P_AWAKE;return 0;
 fault:
  /* First error is retained; no automatic retry or unblank after uncertain
   * transport. Owner may keep the known black mapping for diagnosis. */
- if(!p->error)p->error=result;p->stage=I9P_FAULT;return result;
+ if(!p->error)p->error=result;
+ p->stage=I9P_FAULT;
+ return result;
 }
 #endif
