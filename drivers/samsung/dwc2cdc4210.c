@@ -937,13 +937,18 @@ void usbcdc_poll(void)
 		ep0_out_rearm();
 	}
 	if (st & GINTSTS_RXFLVL) {
-		uint32_t gs, ps, ep, bc;
+		/* Drain all queued RXFIFO entries before re-arming EP0-OUT in
+		 * charge mode: writing DOEPCTL(0)=EP0_OUT_ARM while a pipelined
+		 * SET_LINE_CODING OUTRX(7B) payload is still in the RXFIFO causes
+		 * this DWC2 core to drop the entry, stalling usbser open() for 210s. */
+		unsigned ep0_rx_seen = 0;
 
 		GINTMSK = GINTMSK_RXMASK;	/* mask RXFLVL while popping */
-		gs = GRXSTSP;			/* pop the status word */
-		ps = GRXSTS_PKTSTS(gs);
-		ep = GRXSTS_EPNUM(gs);
-		bc = GRXSTS_BYTECNT(gs);
+		for (unsigned rx_iter = 0; rx_iter < 16U; rx_iter++) {
+		uint32_t gs = GRXSTSP;		/* pop the status word */
+		uint32_t ps = GRXSTS_PKTSTS(gs);
+		uint32_t ep = GRXSTS_EPNUM(gs);
+		uint32_t bc = GRXSTS_BYTECNT(gs);
         if(charge_identity){charge_rx_count++;charge_last_rx=gs;}
 
 		if (ps == PKTSTS_SETUPRX && (!charge_identity || (ep==0 && bc==8))) {
@@ -993,6 +998,11 @@ void usbcdc_poll(void)
 		 * OEPINT branch can land before the payload is read, and
 		 * this core then drops the fifo entry. */
 		if (ep == 0)
+			ep0_rx_seen = 1;
+		if (!charge_identity || !(GINTSTS & GINTSTS_RXFLVL))
+			break;
+		}
+		if (ep0_rx_seen)
 			ep0_out_rearm();
 		GINTMSK = GINTMSK_RUN;
 	}
