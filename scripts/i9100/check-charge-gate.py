@@ -16,7 +16,7 @@ while depth:
     depth+=(text[end]=='{')-(text[end]=='}');end+=1
 gate=text[start:end]
 def function(name):
-    prefixes=('void '+name+'(','static int '+name+'(')
+    prefixes=('void '+name+'(','static int '+name+'(','static void '+name+'(')
     start=next(text.index(prefix) for prefix in prefixes if prefix in text);begin=text.index('{',start);depth=1;end=begin+1
     while depth:
         depth+=(text[end]=='{')-(text[end]=='}');end+=1
@@ -27,6 +27,7 @@ boot_report=function('lpm_boot_report')
 stage=function('i9100_boot_charge_stage')
 failure=function('i9100_boot_charge_failure')
 prepare_download=function('lpm_prepare_download')
+fimd_trigger=function('lpm_fimd_trigger')
 render_progress=text[text.index('static void lpm_charge_render_progress(void)\n'):]
 begin=render_progress.index('{');depth=1;end=begin+1
 while depth:depth+=(render_progress[end]=='{')-(render_progress[end]=='}');end+=1
@@ -221,12 +222,12 @@ void usbcdc4210_charge_timed_report(const struct i9100_charge_report *r){
 }
 int i9100_power_charge_adc_read(void*c,unsigned*v){assert(c==&i9100_lpm_hw);*v=974;return 1;}
 void usbcdc4210_charge_sense_report(const unsigned timing[8],const unsigned registers[8]){
- assert(registers[0]==timing[0]);
+ assert(registers[0]==timing[0] && timing[0]==group_report.sequence && registers[1]==0);
  /* This fixture never grants a completed current-generation READY session.
   * Auxiliary hardware I/O must therefore stay absent and the report is an
-  * explicit unknown/mask-zero record, not a fake zero-current sample. */
- assert(timing[0]==0 && timing[4]==0 && timing[5]==0xffffffffU);
- assert(timing[6]==0 && timing[7]==0);
+  * explicit v2 unknown/mask-zero record, not a fake zero-current sample. */
+ assert(timing[1]==0 && timing[4]==0 && timing[5]==0);
+ assert(timing[6]==0xffffffffU && timing[7]==0);
 }
 void usbcdc4210_charge_policy_report(const unsigned p[8]){
  assert(p[0]==group_report.sequence && p[1]>0 && p[6]<=11 && p[7]<=1);
@@ -338,7 +339,7 @@ void usbcdc4210_charge_panel_recovery_report(const unsigned values[4]){
  assert(values[0]<=1 && values[1]<=2 && values[3]<=4);
 }
 '''+prepare_download+'\n'+service+'\n'+boot_report+'\n'+stage+'\n'+render_progress.replace(
- ' i9100_boot_charge_service();',' if(scenario==20 && !slow_render){ticks+=24000000ULL;slow_render=1;}\n i9100_boot_charge_service();')+'\n'+gate+'\n'+finish+'\n'+failure+r'''
+ ' i9100_boot_charge_service();',' if(scenario==20 && !slow_render){ticks+=24000000ULL;slow_render=1;}\n i9100_boot_charge_service();')+'\n'+fimd_trigger+'\n'+gate+'\n'+finish+'\n'+failure+r'''
 int main(int argc,char **argv){
  assert(argc==3);FILE *tree_file=fopen(argv[1],"rb");assert(tree_file);
  device_tree_bytes=fread(device_tree,1,sizeof(device_tree),tree_file);fclose(tree_file);

@@ -18,7 +18,7 @@ code=r'''
 #include <stdio.h>
 #include <assert.h>
 static uint32_t registers[8192],phy[1024],clockgate,pmu;
-static uint32_t receive_fifo[32];static unsigned fifo_index;
+static uint32_t receive_fifo[32];static unsigned fifo_index,fifo_limit;
 #define DWC2_BASE ((uintptr_t)registers)
 #define PHY_BASE ((uintptr_t)phy)
 #define PMU_USBPHYCTRL ((uintptr_t)&pmu)
@@ -27,7 +27,7 @@ static uint32_t receive_fifo[32];static unsigned fifo_index;
 #define USB_DIEPINT_ACK(n,bits) do { DIEPINT(n)&=~(bits); } while(0)
 #define I9100_CONTROL_TAG "1234567890abcdef"
 #define I9100_CHARGER_TAG "fedcba0987654321"
-static uint32_t rxpop(unsigned ep){assert(ep==0 && fifo_index<32);return receive_fifo[fifo_index++];}
+static uint32_t rxpop(unsigned ep){assert(ep==0 && fifo_index<32);uint32_t v=receive_fifo[fifo_index++];if(fifo_limit && fifo_index>=fifo_limit)registers[0x014/4]&=~(1u<<4);return v;}
 /* This variant exercises the driver's real delay-service scheduling. The
  * charger supervisor is modeled; controller reset/FIFO remains the old model. */
 #define CONFIG_SAMSUNG_I9100 1
@@ -48,14 +48,14 @@ void printk(int level,const char*fmt,...){(void)level;(void)fmt;console_calls++;
 void console_register(const struct console*c){(void)c;}
 static void reset(void){memset(registers,0,sizeof(registers));memset(&charge_control,0,sizeof(charge_control));
  charge_identity=1;usb_ok=1;configured=host_open=1;in_poll=ep1_busy=0;
- charge_action_ready=tx_written_total=tx_drained_total=tx_completed_total=ep1_transfer_total=0;
+ fifo_limit=0;charge_action_ready=tx_written_total=tx_drained_total=tx_completed_total=ep1_transfer_total=0;
  charge_boot_available=1;
  i9u_init(&charge_session,0);charge_session.configured=charge_session.opened=charge_session.had_open=1;charge_session.state=I9U_OPEN;
  charge_ep0_state=CE0_WAIT;charge_ep0_inflight=charge_ep0_remaining=charge_ep0_need_zlp=0;
  charge_recovery_used=charge_fault_saved=charge_trace_sequence=0;charge_trace_at=model_ticks=0;
  tx_head=tx_tail=0;bulk_mps=512;DTXFSTS(0)=256;DTXFSTS(1)=512;DIEPCTL(1)=DXEPCTL_USBACTEP|DXEPCTL_MPS(512);}
 static void received(const char*line){unsigned n=strlen(line);assert(n<=64);memset(receive_fifo,0,sizeof(receive_fifo));
- memcpy(receive_fifo,line,n);fifo_index=0;GINTSTS=GINTSTS_RXFLVL;GRXSTSP=1U|(n<<4)|(PKTSTS_OUTRX<<17);usbcdc_poll();GINTSTS=0;}
+ memcpy(receive_fifo,line,n);fifo_index=0;fifo_limit=(n+3U)/4U;GINTSTS=GINTSTS_RXFLVL;GRXSTSP=1U|(n<<4)|(PKTSTS_OUTRX<<17);usbcdc_poll();GINTSTS=0;fifo_limit=0;}
 static void complete(void){GINTSTS=GINTSTS_IEPINT;DAINT=2;DIEPINT(1)=DXEPINT_XFERCOMPL;usbcdc_poll();GINTSTS=0;DIEPINT(1)=0;}
 static void setup_pending(unsigned rt,unsigned rq,unsigned value){
  charge_ep0_new_setup();memset(setup_pkt,0,8);setup_pkt[0]=rt;setup_pkt[1]=rq;setup_pkt[2]=value;ep0_setup();}
@@ -76,7 +76,7 @@ int main(void){
   if(variant==5){wire[0]=0x21;wire[1]=0x22;}
   else if(variant==6){wire[0]=0x00;wire[1]=0x09;}
   else{wire[0]=0xa1;wire[1]=0x21;wire[6]=7;}
-  fifo_index=0;GRXSTSP=(8U<<4)|(PKTSTS_SETUPRX<<17);
+  fifo_index=0;fifo_limit=2U;GRXSTSP=(8U<<4)|(PKTSTS_SETUPRX<<17);
   GINTSTS=GINTSTS_RXFLVL|GINTSTS_IEPINT;DAINT=1;usbcdc_poll();
   assert((host_open!=0)==(variant==0) && charge_session.opened==(variant==0));
   assert(charge_session.had_open==(variant==0 || variant>=5));
@@ -189,8 +189,8 @@ int main(void){
  diagnostic_at=tx_head;diagnostic_before=tx_written_total;
  usbcdc4210_charge_sense_report(sense,raw_registers);
  assert(tx_written_total==diagnostic_before+160U);
- assert(!memcmp(txring+diagnostic_at,"I9CS1 ",6));
- assert(!memcmp(txring+((diagnostic_at+80U)&(TXRING-1U)),"I9RG1 ",6));
+ assert(!memcmp(txring+diagnostic_at,"I9CS2 ",6));
+ assert(!memcmp(txring+((diagnostic_at+80U)&(TXRING-1U)),"I9RG2 ",6));
  diagnostic_at=tx_head;diagnostic_before=tx_written_total;
  unsigned dirty[8]={2,2688,2688,1,140,1,1,1};usbcdc4210_charge_dirty_report(dirty);
  assert(tx_written_total==diagnostic_before+80U && !memcmp(txring+diagnostic_at,"I9DR1 ",6));

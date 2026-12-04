@@ -318,9 +318,14 @@ static void lpm_sleep_tick(void)
  }
  if(!i9100_lpm_wfi_enabled){
   /* At most 1ms between USB/key/supervisor service, with an iteration cap
-   * if the counter stops. No IRQ or charging deadline is rewritten. */
+   * if the counter stops. Poll USB continuously while awake-spinning so
+   * EP0/EP1 transfers never wait a full 1ms slow-poll slot. */
   uint64_t began=lpm_ticks();unsigned n;
   for(n=0;n<65536U;n++){
+#if defined(CONFIG_EXYNOS_CDCACM4210)
+   extern void usbcdc_poll(void);
+   usbcdc_poll();
+#endif
    uint64_t now=lpm_ticks();if(now<began || now-began>=24000U)break;
   }
   if(n==65536U)i9100_lpm_timer_faults++;
@@ -535,6 +540,20 @@ static void lpm_charge_render_progress(void)
 #endif
 #endif
 }
+static void lpm_fimd_trigger(void)
+{
+ /* Wait up to 25ms for any in-flight I80 transfer (SWTRGCMD_I80, bit 1) to
+  * finish before issuing the next trigger, so a blank/unblank transition
+  * colliding with a 1Hz draw is never silently dropped by FIMD. */
+ uint64_t limit=lpm_ticks()+600000U;
+ while(!lpm_clock_failed() && (lpm_read(0x11c00000U,0x1a4)&2U) && lpm_ticks()<limit){
+#if defined(CONFIG_EXYNOS_CDCACM4210)
+  extern void usbcdc_poll(void);
+  usbcdc_poll();
+#endif
+ }
+ LPM_BARRIER();lpm_write(0x11c00000U,0x1a4,3);
+}
 void i9100_standalone_charge_gate(void)
 {
 #ifdef I9100_STANDALONE_CHARGE_BUILD
@@ -602,7 +621,8 @@ void i9100_standalone_charge_gate(void)
  if(!screen_ok && (lpm_read(0x11c00000U,0x28)&1U))window=2;
  unsigned winmap=0x180+window*4,saved_map=lpm_read(0x11c00000U,winmap);
  uint64_t next_draw=0,remote_deadline=0;unsigned remote_action=0;
- struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;unsigned denied_press=0,download_held=0,wake_failed_held=0;
+ struct i9100_charge_start *start_gate=&i9100_lpm_boot_gate;
+ unsigned denied_press=0,download_held=0,wake_failed_held=0,home_stuck_low=!(lpm_read(0x11000000U,0xc64)&(1U<<5));
  unsigned detach_pending=0;
  unsigned clock_reported=0;
  for(;;){
@@ -754,8 +774,7 @@ void i9100_standalone_charge_gate(void)
    if(i9100_power_stop(&i9100_lpm_battery)){
     if(!blanked){
      lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
-     LPM_BARRIER();
-     lpm_write(0x11c00000U,0x1a4,3);
+     lpm_fimd_trigger();
     }
     LPM_BARRIER();
     lpm_write(0x10020000U,0x330c,lpm_read(0x10020000U,0x330c)&~256U);
@@ -775,7 +794,8 @@ void i9100_standalone_charge_gate(void)
    if(!download_held){download_held=1;(void)lpm_download();}
   }else download_held=0;
   unsigned power_held=!(keys&(1U<<7));
-  unsigned home_wake=!(home&(1U<<5)) && (keys&1U);
+  if(home&(1U<<5))home_stuck_low=0;
+  unsigned home_wake=!home_stuck_low && !(home&(1U<<5)) && (keys&1U);
   if(power_held && !pressed)pressed=now;
   if(power_held || home_wake){
    show_until=now+720000000U;
@@ -786,7 +806,7 @@ void i9100_standalone_charge_gate(void)
      lpm_write(0x11c00000U,winmap,saved_map);
      /* An unchanged battery sprite will not schedule a later redraw.
       * Submit the restored window now so I80 can leave its black frame. */
-     lpm_write(0x11c00000U,0x1a4,3);blanked=0;
+     lpm_fimd_trigger();blanked=0;
      now=lpm_ticks();show_until=now+720000000U;
 #ifdef I9100_PANEL_SLEEP_BUILD
     }else wake_failed_held=1;
@@ -809,7 +829,7 @@ void i9100_standalone_charge_gate(void)
    lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
    /* WINMAP is only the requested scanout. I80 retains the visible old
     * image until a transfer is triggered, even while the loop is alive. */
-   lpm_write(0x11c00000U,0x1a4,3);blanked=1;
+   lpm_fimd_trigger();blanked=1;
 #ifdef I9100_PANEL_SLEEP_BUILD
    if(panel.qualified)(void)i9100_panel_sleep_change(&panel,0);
 #endif
@@ -873,7 +893,7 @@ void i9100_standalone_charge_gate(void)
   (void)lpm_download();i9100_boot_charge_failure(12);return;
  }
 #endif
- if(blanked){lpm_write(0x11c00000U,winmap,saved_map);lpm_write(0x11c00000U,0x1a4,3);}
+ if(blanked){lpm_write(0x11c00000U,winmap,saved_map);lpm_fimd_trigger();}
  i9100_lpm_boot_next=0;i9100_lpm_boot_phase=1;
  /* The plain bootstrap supervisor replaces the standalone periodic gate;
   * retaining an enabled comparator without its loop leaves pending IRQ89. */

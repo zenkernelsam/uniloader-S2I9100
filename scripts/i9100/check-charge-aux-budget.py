@@ -35,7 +35,7 @@ while depth:
     depth+=(text[end]=='{')-(text[end]=='}');end+=1
 gate=text[start:end]
 def function(name):
-    prefixes=('void '+name+'(','static int '+name+'(')
+    prefixes=('void '+name+'(','static int '+name+'(','static void '+name+'(')
     start=next(text.index(prefix) for prefix in prefixes if prefix in text);begin=text.index('{',start);depth=1;end=begin+1
     while depth:
         depth+=(text[end]=='{')-(text[end]=='}');end+=1
@@ -46,6 +46,7 @@ boot_report=function('lpm_boot_report')
 stage=function('i9100_boot_charge_stage')
 failure=function('i9100_boot_charge_failure')
 prepare_download=function('lpm_prepare_download')
+fimd_trigger=function('lpm_fimd_trigger')
 render_progress=text[text.index('static void lpm_charge_render_progress(void)\n'):]
 begin=render_progress.index('{');depth=1;end=begin+1
 while depth:depth+=(render_progress[end]=='{')-(render_progress[end]=='}');end+=1
@@ -402,7 +403,7 @@ void usbcdc4210_charge_panel_recovery_report(const unsigned values[4]){
  assert(values[0]<=1 && values[1]<=2 && values[3]<=4);
 }
 '''+prepare_download+'\n'+service+'\n'+boot_report+'\n'+stage+'\n'+render_progress.replace(
- ' i9100_boot_charge_service();',' if(scenario==20 && !slow_render){ticks+=24000000ULL;slow_render=1;}\n i9100_boot_charge_service();')+'\n'+gate+'\n'+finish+'\n'+failure+r'''
+ ' i9100_boot_charge_service();',' if(scenario==20 && !slow_render){ticks+=24000000ULL;slow_render=1;}\n i9100_boot_charge_service();')+'\n'+fimd_trigger+'\n'+gate+'\n'+finish+'\n'+failure+r'''
 int main(int argc,char **argv){
  aux_qualification_unit();
  assert(argc==3);FILE *tree_file=fopen(argv[1],"rb");assert(tree_file);

@@ -268,7 +268,7 @@ static const uint8_t str3[] = {
 	'O',0,'S',0,'6',0
 };
 static const uint8_t str3_charge[] = {
- 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'H',0,'G',0
+ 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'1',0,'9',0
 };
 static unsigned charge_identity;
 /* A bootstrap failure can return after simplefb was registered. Internal
@@ -666,7 +666,8 @@ static void ep0_setup(void)
 		       DIEPCTL(1), DPTXFSIZ(1), DTXFSTS(1));
 		DIEPCTL(2) = DXEPCTL_USBACTEP | DXEPCTL_EPTYPE(3) |
 			DXEPCTL_MPS(8) | DXEPCTL_SNAK | (charge_identity?(2U<<22):0U);
-		DOEPCTL(1) = DXEPCTL_USBACTEP | DXEPCTL_EPTYPE(2) | DXEPCTL_MPS(bulk_mps);
+		DOEPCTL(1) = DXEPCTL_USBACTEP | DXEPCTL_EPTYPE(2) |
+			DXEPCTL_MPS(bulk_mps) | DXEPCTL_SETD0PID;
 		if(charge_identity)DOEPTSIZ(1)=(1U<<19)|bulk_mps;
 		DOEPCTL(1)|=DXEPCTL_EPENA|DXEPCTL_CNAK;
 		configured = 1;
@@ -676,7 +677,11 @@ static void ep0_setup(void)
 	}
 	if (rt == 0x21 && rq == 0x20) {		/* SET_LINE_CODING, 7B out */
 		ep0_req = REQ_OUT;		/* bytes arrive via RXFLVL */
-        if(charge_identity)charge_ep0_state=CE0_DOUT;
+        if(charge_identity){
+            charge_ep0_state=CE0_DOUT;
+            DOEPTSIZ(0)=(1U<<19)|7U;
+            DOEPCTL(0)|=DXEPCTL_EPENA|DXEPCTL_CNAK;
+        }
 		return;
 	}
 	if (rt == 0xa1 && rq == 0x21) {		/* GET_LINE_CODING */
@@ -695,8 +700,11 @@ static void ep0_setup(void)
 		ep0_status_in();
 		goto tail;
 	}
-	if (rq == 1 || rq == 3)			/* CLEAR/SET_FEATURE */
+	if (rq == 1 || rq == 3) {		/* CLEAR/SET_FEATURE */
+		if (charge_identity && rt == 0x02 && rq == 1 && wv == 0 && wi == 1)
+			charge_out_rearm();
 		ep0_status_in();
+	}
 	else if (rt & 0x80)			/* other dev->host std req */
 		ep0_reply((const uint8_t *)"\0\0", 2, wl);
 	else
@@ -909,8 +917,9 @@ void usbcdc_poll(void)
 	if (charge_identity && (st & GINTSTS_WKUPINT)) {
 		USB_GINT_ACK(GINTSTS_WKUPINT);
 		/* Resume recovery: ungate the core clock in case anything in the
-		 * suspend path latched the gate, then re-arm EP0-OUT so the next
-		 * control SETUP is received instead of dropped. */
+		 * suspend path latched the gate, then re-arm EP0-OUT only when no
+		 * RXFIFO entry is already waiting (otherwise RXFLVL drains first
+		 * and re-arms cleanly without dropping a queued SETUP/OUTRX). */
 		PCGCCTL = 0;
 		ep0_out_rearm();
 		charge_trace_publish(1);
@@ -937,14 +946,6 @@ void usbcdc_poll(void)
 		ep0_out_rearm();
 	}
 	if (st & GINTSTS_RXFLVL) {
-		/* Drain all queued RXFIFO entries before re-arming EP0-OUT in
-		 * charge mode: writing DOEPCTL(0)=EP0_OUT_ARM while a pipelined
-		 * SET_LINE_CODING OUTRX(7B) payload is still in the RXFIFO causes
-		 * this DWC2 core to drop the entry, stalling usbser open() for 210s. */
-		unsigned ep0_rx_seen = 0;
-
-		GINTMSK = GINTMSK_RXMASK;	/* mask RXFLVL while popping */
-		for (unsigned rx_iter = 0; rx_iter < 16U; rx_iter++) {
 		uint32_t gs = GRXSTSP;		/* pop the status word */
 		uint32_t ps = GRXSTS_PKTSTS(gs);
 		uint32_t ep = GRXSTS_EPNUM(gs);
@@ -957,6 +958,11 @@ void usbcdc_poll(void)
 
 			memcpy(setup_pkt, &w0, 4);
 			memcpy(setup_pkt + 4, &w1, 4);
+			if(charge_identity && (setup_pkt[0]==0x21 || setup_pkt[0]==0xa1)){
+				charge_last_setup=((uint32_t)setup_pkt[0]<<24)|((uint32_t)setup_pkt[1]<<16)|
+					setup_pkt[2]|((uint32_t)setup_pkt[3]<<8);
+				charge_trace_publish(1);
+			}
 			charge_ep0_new_setup();
 			ep0_setup();
 		} else if (ps == PKTSTS_OUTRX) {	/* 2: OUT data */
@@ -998,13 +1004,7 @@ void usbcdc_poll(void)
 		 * OEPINT branch can land before the payload is read, and
 		 * this core then drops the fifo entry. */
 		if (ep == 0)
-			ep0_rx_seen = 1;
-		if (!charge_identity || !(GINTSTS & GINTSTS_RXFLVL))
-			break;
-		}
-		if (ep0_rx_seen)
 			ep0_out_rearm();
-		GINTMSK = GINTMSK_RUN;
 	}
 	if (st & GINTSTS_IEPINT) {	/* 0x40000 */
 		uint32_t d = DAINT & 0xffff;
@@ -1437,7 +1437,7 @@ int usbcdc4210_init(void)
 	 * a screen frozen on "device up" looked like a hang. */
 	for (int i = 0; i < 60000; i++) {
 		usbcdc_poll();
-		if (configured)
+		if (configured && (!charge_identity || !charge_ep0_inflight))
 			break;
 		if ((i & 0x3fff) == 0x2000)
 			usbcdc_printk(KERN_INFO, "usbcdc: poll i=%d gints=%08x req%d\n"
