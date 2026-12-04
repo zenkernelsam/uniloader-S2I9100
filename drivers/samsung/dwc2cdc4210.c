@@ -268,7 +268,7 @@ static const uint8_t str3[] = {
 	'O',0,'S',0,'6',0
 };
 static const uint8_t str3_charge[] = {
- 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'1',0,'9',0
+ 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'0',0
 };
 static unsigned charge_identity;
 /* A bootstrap failure can return after simplefb was registered. Internal
@@ -921,7 +921,8 @@ void usbcdc_poll(void)
 		 * RXFIFO entry is already waiting (otherwise RXFLVL drains first
 		 * and re-arms cleanly without dropping a queued SETUP/OUTRX). */
 		PCGCCTL = 0;
-		ep0_out_rearm();
+		if (!(st & GINTSTS_RXFLVL))
+			ep0_out_rearm();
 		charge_trace_publish(1);
 	}
 

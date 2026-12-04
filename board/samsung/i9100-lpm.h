@@ -625,10 +625,21 @@ void i9100_standalone_charge_gate(void)
  unsigned denied_press=0,download_held=0,wake_failed_held=0,home_stuck_low=!(lpm_read(0x11000000U,0xc64)&(1U<<5));
  unsigned detach_pending=0;
  unsigned clock_reported=0;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ volatile uint32_t *lpm_bc=(volatile uint32_t *)0x7ffe0200U;
+ unsigned lpm_bc_seq=0;
+ lpm_bc[0]=0x4c503949U;lpm_bc[1]=0;lpm_bc[2]=0;
+#endif
  for(;;){
   /* Main loop, USB delay and draw progress share one supervised sample
    * schedule. Only the service owns power_poll and startup admission. */
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  lpm_bc[1]=++lpm_bc_seq;lpm_bc[2]=1U;
+#endif
   i9100_boot_charge_service();uint64_t now=lpm_ticks();
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  lpm_bc[2]=2U;lpm_bc[3]=(uint32_t)now;lpm_bc[4]=(uint32_t)(now>>32);lpm_bc[5]=i9100_lpm_boot_polls;
+#endif
   if(lpm_clock_failed()){
    lpm_clock_hold(0);
    if(!clock_reported){
@@ -684,6 +695,9 @@ void i9100_standalone_charge_gate(void)
    unsigned aux_published=i9100_charge_aux_progress(&aux,&latest_sense,&i9100_lpm_battery,&i9100_lpm_hw,&aux_session,aux_safe);
    if(aux_published==1)next_report=0;
    if(now>=next_report){
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+    lpm_bc[2]=3U;
+#endif
     /* Freeze EVERY policy field before the first USB writer can call the
      * supervisor again. Sending this group remains interruptible by safe
      * monitoring; it never locks out sampling to preserve a log record. */
@@ -768,6 +782,9 @@ void i9100_standalone_charge_gate(void)
    }
 #endif
   if(i9100_lpm_battery.valid && !i9100_lpm_battery.connected){
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+   lpm_bc[2]=4U;
+#endif
    /* Act on a sampled detach before examining key or serial boot requests.
     * A failed disable leaves supervision active for the next fresh sample. */
    detach_pending=1;
@@ -787,6 +804,9 @@ void i9100_standalone_charge_gate(void)
   }
   /* Battery IO/report/USB may have taken time. The two-second Power hold
    * starts at the observed key state, never at the loop's stale timestamp. */
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  lpm_bc[2]=5U;
+#endif
   unsigned keys=lpm_read(0x11000000U,0xc44),home=lpm_read(0x11000000U,0xc64);
   now=lpm_ticks();
   if(lpm_clock_failed()){i9100_boot_charge_service();continue;}
@@ -826,6 +846,9 @@ void i9100_standalone_charge_gate(void)
   }else{pressed=0;denied_press=0;}
   now=lpm_ticks();
   if(!blanked && now>=show_until){
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+   lpm_bc[2]=6U;
+#endif
    lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
    /* WINMAP is only the requested scanout. I80 retains the visible old
     * image until a transfer is triggered, even while the loop is alive. */
@@ -838,6 +861,9 @@ void i9100_standalone_charge_gate(void)
    * post-transition MCT value, not the loop's earlier timestamp. */
   now=lpm_ticks();
   if(screen_ok && !blanked && now>=next_draw){
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+   lpm_bc[2]=7U;
+#endif
    unsigned hide_initial=!drawn;
    if(hide_initial){
     lpm_write(0x11c00000U,winmap,(saved_map&~0x01ffffffU)|0x01000000U);
@@ -861,6 +887,9 @@ void i9100_standalone_charge_gate(void)
    next_draw=lpm_ticks()+24000000U; /* Actual completion time; at most 1Hz. */
   }
 #if defined(CONFIG_EXYNOS_CDCACM4210)
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  lpm_bc[2]=8U;lpm_bc[6]=boot_ready;lpm_bc[7]=(blanked<<1)|drawn;
+#endif
   usbcdc_poll();
   unsigned received_action=usbcdc4210_charge_take_action();
   /* Drawing, panel transitions and USB polling may have consumed time.
@@ -885,6 +914,9 @@ void i9100_standalone_charge_gate(void)
    (void)usbcdc4210_charge_release_action(remote_action);
    remote_action=0;
   }
+#endif
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  lpm_bc[2]=9U;
 #endif
   lpm_sleep_tick();
  }

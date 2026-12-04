@@ -341,7 +341,7 @@ def main():
         *(['--display-zc'] if args.display_zc else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
-        'drivers/samsung/dwc2cdc4210.c', 'main/main.c'], loader, output/'loader-build.log')
+        'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
     shutil.copyfile(build/'zImage', output/'zImage')
     shutil.copyfile(kernel, output/'mach_kernel')
     shutil.copyfile(kernel.with_name('mach_kernel.sys'), output/'mach_kernel.sys')

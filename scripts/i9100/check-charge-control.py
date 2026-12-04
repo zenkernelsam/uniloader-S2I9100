@@ -294,6 +294,15 @@ int main(void){
   * completed FIFO packet; one packet cannot complete both messages. */
  for(unsigned n=0;n<8 && !charge_action_ready;n++)complete();
  assert(usbcdc4210_charge_take_action()==2 && charge_control.leased);
+ /* Verify C20 charger serial and WKUPINT+RXFLVL resume guard. */
+ assert(sizeof(str3_charge)==24 && str3_charge[18]=='C' && str3_charge[20]=='2' && str3_charge[22]=='0');
+ reset();host_open=charge_session.opened=0;PCGCCTL=1;DOEPCTL(0)=0;
+ GINTSTS=GINTSTS_WKUPINT;usbcdc_poll();
+ assert(PCGCCTL==0 && DOEPCTL(0)==EP0_OUT_ARM);
+ PCGCCTL=1;receive_fifo[0]=(0x21U)|(0x22U<<8)|(1U<<16);receive_fifo[1]=0;fifo_index=0;fifo_limit=2U;
+ GRXSTSP=(PKTSTS_SETUPRX<<17)|(8U<<4)|0U;
+ GINTSTS=GINTSTS_WKUPINT|GINTSTS_RXFLVL;usbcdc_poll();
+ assert(PCGCCTL==0 && charge_ep0_state==CE0_SIN && charge_session.pending_dtr==1);
  puts("PASS production charger source/kernel qualification, sized OUT, DTR/config/reset cancellation, committed ACK, boot refusal and no nonce replay");}
 '''
 (out/'driver.c').write_text((repo/'drivers/samsung/dwc2cdc4210.c').read_text().replace('#include "../../board/samsung/i9100-charge-control.h"','#include "i9100-charge-control.h"'))
