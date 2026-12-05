@@ -72,6 +72,8 @@ def main():
     parser.add_argument('--periph-diag-bind', action='store_true')
     parser.add_argument('--parent-bootstrap', action='store_true')
     parser.add_argument('--als-live', action='store_true')
+    parser.add_argument('--haptic-live', action='store_true')
+    parser.add_argument('--sensors-live', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -190,6 +192,14 @@ def main():
         parser.error('--als-live requires --control')
     if args.als_live and args.periph_diag_bind:
         parser.error('--als-live and --periph-diag-bind are mutually exclusive')
+    if args.haptic_live and not args.control:
+        parser.error('--haptic-live requires --control')
+    if args.haptic_live and args.periph_diag_bind:
+        parser.error('--haptic-live and --periph-diag-bind are mutually exclusive')
+    if args.sensors_live and not args.control:
+        parser.error('--sensors-live requires --control')
+    if args.sensors_live and args.periph_diag_bind:
+        parser.error('--sensors-live and --periph-diag-bind are mutually exclusive')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -307,6 +317,10 @@ def main():
                 command.append('-DI9100_PARENT_BOOTSTRAP_BUILD=1')
             if args.als_live:
                 command.append('-DI9100_ALS_LIVE_BUILD=1')
+            if args.haptic_live:
+                command.append('-DI9100_HAPTIC_LIVE_BUILD=1')
+            if args.sensors_live:
+                command.append('-DI9100_SENSORS_LIVE_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:
