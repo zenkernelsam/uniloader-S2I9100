@@ -44,6 +44,23 @@ static int i9100_panel_mode_wait(struct i9100_panel_sleep *p,unsigned mask,unsig
  }
  return result;
 }
+static int i9100_panel_scanout_wait(struct i9100_panel_sleep *p,uint32_t expected,
+ unsigned max_ms,unsigned min_ms)
+{
+ unsigned waited=0;
+ uint32_t current=p->io.scanout_read(p->io.cookie);
+ while(current!=expected && waited<max_ms){
+  p->io.wait_ms(p->io.cookie,1);
+  ++waited;
+  current=p->io.scanout_read(p->io.cookie);
+ }
+ if(current!=expected)return I9P_ERROR_SCANOUT;
+ if(waited<min_ms){
+  p->io.wait_ms(p->io.cookie,min_ms-waited);
+  if(p->io.scanout_read(p->io.cookie)!=expected)return I9P_ERROR_SCANOUT;
+ }
+ return 0;
+}
 static int i9100_panel_probe(struct i9100_panel_sleep *p)
 {
  if(!p || !p->io.read_byte || !p->io.command || !p->io.scanout_read || !p->io.scanout_write ||
@@ -89,7 +106,7 @@ static int i9100_panel_restore_awake(struct i9100_panel_sleep *p)
  if(!(p->mode&0x10U) && (p->mode&4U)){result=I9P_ERROR_MODE;goto failed;}
  if(current!=original){
   p->io.scanout_write(p->io.cookie,original);
-  if(p->io.scanout_read(p->io.cookie)!=original){result=I9P_ERROR_SCANOUT;goto failed;}
+  result=i9100_panel_scanout_wait(p,original,40,0);if(result)goto failed;
  }
  if(!(p->mode&0x10U)){
   ++p->recovery_commands;result=i9100_panel_issue(p,0x11);if(result)goto failed;
@@ -123,24 +140,21 @@ static int i9100_panel_sleep_change(struct i9100_panel_sleep *p,unsigned active)
   result=i9100_panel_issue(p,0x10);if(result)goto fault;
   p->io.wait_ms(p->io.cookie,120);
   result=i9100_panel_mode(p,0x14,0);if(result)goto fault;p->stage=I9P_SLEEP;
-  /* First finish current frame, then clear ENVID. Retain all timing,
-   * window buffers and pixel formats. No clock gate or framebuffer free. */
-  p->io.scanout_write(p->io.cookie,p->saved_scanout&~1U);
-  if(p->io.scanout_read(p->io.cookie)!=(p->saved_scanout&~1U)){
-   result=I9P_ERROR_SCANOUT;goto fault;
-  }
-  p->io.wait_ms(p->io.cookie,34);
-  if(p->io.scanout_read(p->io.cookie)!=(p->saved_scanout&~1U)){
-   result=I9P_ERROR_SCANOUT;goto fault;
-  }
+  /* Exynos 4210 FIMD clears VIDCON0.ENVID_F at VSYNC frame-end (~16.7ms),
+   * not on the immediate APB readback. Poll bounded up to 40ms while
+   * keeping USB/WDT serviced via wait_ms(1), enforce >=34ms frame-quiet
+   * settle, then clear ENVID. Retain all timing, windows and pixel format. */
+  uint32_t frame_off=p->saved_scanout&~1U;
+  p->io.scanout_write(p->io.cookie,frame_off);
+  result=i9100_panel_scanout_wait(p,frame_off,40,34);if(result)goto fault;
   p->owned_scanout=p->saved_scanout&~3U;p->io.scanout_write(p->io.cookie,p->owned_scanout);
-  if(p->io.scanout_read(p->io.cookie)!=p->owned_scanout){result=I9P_ERROR_SCANOUT;goto fault;}
+  result=i9100_panel_scanout_wait(p,p->owned_scanout,40,0);if(result)goto fault;
   return 0;
  }
  if(p->stage!=I9P_SLEEP || p->io.scanout_read(p->io.cookie)!=p->owned_scanout){result=I9P_ERROR_SCANOUT;goto fault;}
  /* Restore scanning while the panel is still off, before showing it. */
  p->io.scanout_write(p->io.cookie,p->saved_scanout);
- if(p->io.scanout_read(p->io.cookie)!=p->saved_scanout){result=I9P_ERROR_SCANOUT;goto fault;}
+ result=i9100_panel_scanout_wait(p,p->saved_scanout,40,0);if(result)goto fault;
  result=i9100_panel_issue(p,0x11);if(result)goto fault;
  p->io.wait_ms(p->io.cookie,120);result=i9100_panel_mode_wait(p,0x10,0x10,1,20);if(result)goto fault;
  result=i9100_panel_issue(p,0x29);if(result)goto fault;

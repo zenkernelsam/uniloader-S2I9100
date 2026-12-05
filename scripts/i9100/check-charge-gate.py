@@ -91,6 +91,9 @@ static unsigned scenario,draws,late_draws,blanked,last_unblank,remote_issued,sto
 static unsigned latched_scanout_black,presentations,blank_presentations,wake_presentations;
 static uint64_t ticks,last_draw_ticks,reset_ticks,action_taken_ticks;static uint32_t fb[480*800];static jmp_buf escaped;
 static unsigned pmu2,pmu3,wait_ticks,panel_mode=0x9c,panel_scan=0x1003,panel_commands;
+static unsigned panel_scan_pending,panel_scan_target,panel_delayed_reads;
+static uint64_t panel_scan_commit_ticks;
+static unsigned panel_last_stage,panel_last_error,panel_sleep_seen,panel_sleep_boot_ready,panel_fault_seen;
 static unsigned power_cut_requested;
 static unsigned i9100_lpm_timer_rearms,i9100_lpm_timer_faults;
 static unsigned i9100_lpm_timer_probe=1,i9100_lpm_timer_waits,i9100_lpm_timer_acks=1;
@@ -278,7 +281,10 @@ unsigned usbcdc4210_charge_take_recovery(void){
  if((scenario==25 || scenario==26) && seconds()>=35 && !usb_recovery_taken){usb_recovery_taken=1;return 1;}
  return 0;
 }
-unsigned usbcdc4210_charge_report_requested(void){return 0;}
+unsigned usbcdc4210_charge_report_requested(void){
+ if((scenario==30 || scenario==31) && seconds()>=32 && !panel_sleep_seen && !panel_fault_seen)return 1;
+ return 0;
+}
 void usbcdc4210_charge_stop_proof(unsigned stopped){
  if(usb_recovery_taken && !usb_stop_proofs){usb_stop_proofs=1;usb_stop_result=stopped;}
 }
@@ -290,7 +296,7 @@ void usbcdc4210_charge_set_boot_ready(unsigned available){
 unsigned usbcdc4210_charge_take_action(void){
  if(scenario==23 && seconds()>=35 && !remote_issued){remote_issued=1;action_taken_ticks=ticks;return 2;}
  if(scenario==15 && seconds()>=65 && !remote_issued){remote_issued=1;action_taken_ticks=ticks;return 2;}
- if(((scenario>=2 && scenario<=4) || scenario==8 || scenario==10) && seconds()>=35 && !remote_issued){
+ if(((scenario>=2 && scenario<=4) || scenario==8 || scenario==10 || scenario==30) && seconds()>=35 && !remote_issued){
   remote_issued=1;action_taken_ticks=ticks;return scenario==3||scenario==8||scenario==10?2:1;
  }
  return 0;
@@ -310,7 +316,7 @@ static int wrapped_draw(const struct i9100_charge_screen*s,unsigned valid,unsign
 }
 #define i9100_charge_draw wrapped_draw
 static void lpm_sleep_tick(void){ticks+=240000;wait_ticks++;
- if((seconds()>40 && (scenario==4 || scenario==26)) || (seconds()>70 && (scenario==13 || scenario==14)))longjmp(escaped,4);}
+ if((seconds()>40 && (scenario==4 || scenario==26 || scenario==31)) || (seconds()>70 && (scenario==13 || scenario==14)))longjmp(escaped,4);}
 void i9100_boot_charge_service(void);
 static uint32_t lpm_panel_gpio_read(void*c,unsigned o){(void)c;(void)o;return 0;}
 static void lpm_panel_gpio_write(void*c,unsigned o,uint32_t v){(void)c;(void)o;(void)v;}
@@ -324,13 +330,37 @@ static int lpm_panel_command(void*c,unsigned cmd){(void)c;++panel_commands;
  if(scenario!=6 && scenario!=8 && scenario!=9){if(cmd==0x28)panel_mode&=~4U;else if(cmd==0x10)panel_mode&=~16U;
   else if(cmd==0x11)panel_mode|=16U;else if(cmd==0x29)panel_mode|=4U;}
  return 1;}
-static uint32_t lpm_panel_scan_read(void*c){(void)c;return panel_scan;}
-static void lpm_panel_scan_write(void*c,uint32_t v){(void)c;panel_scan=v;}
+static uint32_t lpm_panel_scan_read(void*c){(void)c;
+ if(panel_scan_pending){
+  if(ticks>=panel_scan_commit_ticks){panel_scan=panel_scan_target;panel_scan_pending=0;}
+  else panel_delayed_reads++;
+ }
+ if(scenario==31 && panel_scan==0x63 && panel_commands>=2)panel_delayed_reads++;
+ return panel_scan;
+}
+static void lpm_panel_scan_write(void*c,uint32_t v){(void)c;
+ if(scenario==30 && ((panel_scan==0x63 && v==0x62) || (panel_scan==0x60 && v==0x63))){
+  /* Model Exynos 4210 FIMD VSYNC frame-end delay: 17ms stale readback,
+   * commits on the 18th millisecond. */
+  panel_scan_pending=1;panel_scan_target=v;panel_scan_commit_ticks=ticks+18ULL*24000U;
+  return;
+ }
+ if(scenario==31 && panel_scan==0x63 && v==0x62){
+  /* Model a stuck ENVID_F bit that never clears within 40ms. */
+  return;
+ }
+ panel_scan=v;
+}
 static void lpm_panel_wait(void*c,unsigned ms){(void)c;ticks+=(uint64_t)ms*24000U;}
 static int lpm_panel_awake(struct i9100_panel_sleep*p){return !p->qualified || !i9100_panel_sleep_change(p,1);}
 void usbcdc4210_charge_panel_report(const unsigned values[8]){
  assert(values[0]<=1 && values[1]<=4 && values[7]==panel_scan);
  if(values[0] && values[1]==I9P_SLEEP)assert(!(values[7]&3));
+ panel_last_stage=values[1];panel_last_error=values[2];
+ if(values[0] && values[1]==I9P_SLEEP){
+  panel_sleep_seen=1;if(boot_admission)panel_sleep_boot_ready=1;
+ }
+ if(values[0] && values[1]==I9P_FAULT)panel_fault_seen=1;
 }
 void usbcdc4210_charge_panel_identity_report(const unsigned values[4]){
  assert(values[0]==0x3f && values[1]==(scenario==7?0:0xa1) && values[2]==0x12 && values[3]==0x11);
@@ -347,16 +377,19 @@ int main(int argc,char **argv){
  alarm(20); /* A stuck offline model cannot hold a CPU indefinitely. */
  for(scenario=1;scenario<=
 #ifdef I9100_PANEL_SLEEP_BUILD
- 29
+ 31
 #else
- 29
+ 31
 #endif
  ;scenario++){
   fprintf(stderr,"SCENARIO %u begin\n",scenario);fflush(stderr);
 #ifndef I9100_PANEL_SLEEP_BUILD
   if(scenario>=6 && scenario<=9)continue;
+  if(scenario>=30 && scenario<=31)continue;
 #endif
-  panel_mode=0x9c;panel_scan=0x1003;panel_commands=0;
+  panel_mode=0x9c;panel_scan=(scenario==30 || scenario==31)?0x63:0x1003;panel_commands=0;
+  panel_scan_pending=panel_scan_target=panel_delayed_reads=0;panel_scan_commit_ticks=0;
+  panel_last_stage=panel_last_error=panel_sleep_seen=panel_sleep_boot_ready=panel_fault_seen=0;
   ticks=action_taken_ticks=draws=late_draws=blanked=last_unblank=remote_issued=stops=reports=usb_calls=pmu2=pmu3=wait_ticks=0;i9100_boot_source.flags=1;i9100_charge_renderer_reset();
   latched_scanout_black=presentations=blank_presentations=wake_presentations=0;
   i9100_lpm_boot_active=i9100_lpm_boot_owned=i9100_lpm_resume_charge=i9100_lpm_boot_in_service=i9100_lpm_boot_polls=0;
@@ -380,7 +413,7 @@ int main(int argc,char **argv){
   assert((scenario>=20 || late_draws==0) && draws>=30 && usb_calls>1000 && reports>=2);
   assert(!gate_duplicate_polls); /* One actual policy owner and one-second cadence. */
   if(scenario!=6 && scenario!=8 && scenario!=10 && scenario<18)assert(panel_scan==0x1003 || scenario>=3 && scenario<=5);
-  if(scenario==1 || scenario==2 || scenario==6 || scenario==7){
+  if(scenario==1 || scenario==2 || scenario==6 || scenario==7 || scenario==30){
    assert(i9100_lpm_boot_active && stops==0 && i9100_lpm_battery.enabled);
    assert(i9100_lpm_battery.io.cookie==&i9100_lpm_hw);
    unsigned previous_polls=i9100_lpm_boot_polls;
@@ -470,6 +503,17 @@ int main(int argc,char **argv){
   }
   if(scenario==27)assert(result==3 && failed_stop && stops==3 && power_cut_requested==1 && !pmu2 && !pmu3);
   if(scenario==28)assert(result==3 && stops==1 && power_cut_requested==1 && !pmu2 && !pmu3);
+  if(scenario==30){
+   assert(result==1 && stops==1 && panel_scan==0x63 && !panel_scan_pending);
+   assert(panel_delayed_reads>=34); /* 17ms stale on sleep-in + 17ms stale on wake. */
+   assert(panel_sleep_seen && panel_sleep_boot_ready && !panel_fault_seen && panel_last_error==0);
+  }
+  if(scenario==31){
+   assert(result==4 && !stops && !pmu2 && !pmu3 && panel_scan==0x63);
+   assert(panel_delayed_reads>=40 && !panel_sleep_seen);
+   assert(panel_fault_seen && panel_last_stage==I9P_FAULT && panel_last_error==I9P_ERROR_SCANOUT);
+   assert(!boot_admission);
+  }
   if(result==2)assert(stops==1 && i9100_lpm_download_confirmed==1 && !i9100_lpm_boot_active);
   fprintf(stderr,"SCENARIO %u done\n",scenario);fflush(stderr);
  }

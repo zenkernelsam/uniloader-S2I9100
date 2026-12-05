@@ -268,7 +268,7 @@ static const uint8_t str3[] = {
 	'O',0,'S',0,'6',0
 };
 static const uint8_t str3_charge[] = {
- 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'3',0
+ 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'4',0
 };
 static unsigned charge_identity;
 /* A bootstrap failure can return after simplefb was registered. Internal
