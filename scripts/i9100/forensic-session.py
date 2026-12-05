@@ -19,6 +19,46 @@ MAX_DATA = 32768
 # i9100_defconfig passes 0x3fe00000 bytes to XNU at 0x40000000.
 DRAM_START = 0x40000000
 DRAM_END = 0x7FE00000
+COMPORT_INTERFACE_GUID = '{86e0d1e0-8089-11d0-9ce4-08003e301f73}'
+_PNP_INTERFACE_RE = re.compile(r'^\\\\\?\\[^\\]+#\{[0-9a-fA-F-]{36}\}$')
+_USB_INSTANCE_RE = re.compile(r'^USB\\VID_([0-9a-fA-F]{4})&PID_([0-9a-fA-F]{4})\\([^\\]+)$', re.IGNORECASE)
+_COM_PORT_RE = re.compile(r'^COM[0-9]+$', re.IGNORECASE)
+_SERIAL_RE = re.compile(r'^[A-Za-z0-9_.-]+$')
+
+
+def pnp_interface_path_from_serial(serial, vid='0525', pid='A4A7'):
+    if not isinstance(serial, str) or not _SERIAL_RE.fullmatch(serial):
+        raise ValueError('Valid USB serial number required')
+    if not re.fullmatch(r'[0-9a-fA-F]{4}', vid) or not re.fullmatch(r'[0-9a-fA-F]{4}', pid):
+        raise ValueError('Valid 4-hex USB VID/PID required')
+    return f'\\\\?\\USB#VID_{vid.upper()}&PID_{pid.upper()}#{serial}#{COMPORT_INTERFACE_GUID}'
+
+
+def resolve_serial_device_path(target, instance=None, serial=None):
+    """Resolve a Windows serial opener target, preferring PnP Device Interface Path.
+
+    Opening by PnP Device Interface Path (\\\\?\\USB#VID_...#SERIAL#{guid})
+    bypasses legacy \\\\.\\COMx symlink alias collisions while keeping direct
+    COMx strings supported for backward compatibility.
+    """
+    if isinstance(target, dict):
+        if target.get('device_path'):
+            return resolve_serial_device_path(target['device_path'])
+        if target.get('instance'):
+            return resolve_serial_device_path(target['instance'])
+        target = target.get('port', '')
+    if isinstance(target, str) and _PNP_INTERFACE_RE.fullmatch(target):
+        return target
+    for candidate in (instance, target):
+        if isinstance(candidate, str):
+            match = _USB_INSTANCE_RE.fullmatch(candidate)
+            if match:
+                return pnp_interface_path_from_serial(match.group(3), match.group(1), match.group(2))
+    if serial:
+        return pnp_interface_path_from_serial(serial)
+    if isinstance(target, str) and _COM_PORT_RE.fullmatch(target):
+        return '\\\\.\\' + target.upper()
+    raise ValueError('Windows COM port or PnP device interface path required')
 
 
 class ProtocolError(RuntimeError):
@@ -215,9 +255,14 @@ class Session:
 
 
 class WinTransport:
-    def __init__(self, port, record):
-        if os.name != 'nt' or not re.fullmatch(r'COM[0-9]+', port):
-            raise ValueError('Windows COM port required')
+    SUPPORTS_PNP_INSTANCE = True
+
+    def __init__(self, port, record, instance=None, serial=None):
+        if os.name != 'nt':
+            raise ValueError('Windows COM port or PnP device interface path required')
+        device_path = resolve_serial_device_path(port, instance=instance, serial=serial)
+        port_label = port.get('port', device_path) if isinstance(port, dict) else port
+        self.device_path = device_path
         import ctypes
         from ctypes import wintypes as W
         self.c, self.W = ctypes, W
@@ -241,12 +286,12 @@ class WinTransport:
             self.lock = None
             raise RuntimeError('Another rawcom/forensic opener exists')
         try:
-            record('OPEN_BEGIN', port=port)
-            self.h = k.CreateFileW('\\\\.\\' + port, 0xc0000000, 0, None, 3, 0, None)
+            record('OPEN_BEGIN', port=port_label, device_path=device_path)
+            self.h = k.CreateFileW(device_path, 0xc0000000, 0, None, 3, 0, None)
             if self.h == ctypes.c_void_p(-1).value:
                 self.h = None
                 raise ctypes.WinError(ctypes.get_last_error())
-            record('OPEN_OK', port=port)
+            record('OPEN_OK', port=port_label, device_path=device_path)
             class Timeouts(ctypes.Structure):
                 _fields_ = [('interval', W.DWORD), ('multiplier', W.DWORD), ('constant', W.DWORD),
                             ('write_multiplier', W.DWORD), ('write_constant', W.DWORD)]
@@ -324,7 +369,7 @@ def main():
                 print(json.dumps(row), flush=True)
             record('BEGIN', pid=os.getpid(), device=device, expected_tag=args.expect)
             try:
-                transport = WinTransport(device['port'], record)
+                transport = WinTransport(device['port'], record, instance=device.get('instance'))
                 session = Session(transport, args.expect, record, capture, args.timeout,
                                   allow_reboot_download=args.reboot_download)
                 session.handshake()

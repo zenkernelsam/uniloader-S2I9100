@@ -21,7 +21,8 @@ def main():
    record('BEGIN',pid=os.getpid(),writes=0);transport=None
    try:
     device=ready.wait_charger(o.Host(),profile,a.wait,record)
-    record('CHARGER_IDENTITY',device=device);transport=f.WinTransport(device['port'],record)
+    record('CHARGER_IDENTITY',device=device)
+    transport=ready.open_charger_transport(f.WinTransport,device,record)
     end=time.monotonic()+a.seconds
     while time.monotonic()<end:
      data=transport.read()

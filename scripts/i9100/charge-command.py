@@ -63,7 +63,7 @@ def main():
     raise TimeoutError('Charger reply timeout; no resend')
    try:
     device=ready.wait_charger(o.Host(),profile,30,record)
-    transport=f.WinTransport(device['port'],record)
+    transport=ready.open_charger_transport(f.WinTransport,device,record)
     wait_for(f'I9CHC2 READY {expected} {charger_tag}'.encode());record('IDENTITY_OK',tag=expected,charger_tag=charger_tag)
     seq=transport.ticks()&0xffffffff;o.require(seq>0,'Nonzero fresh sequence required')
     wire=f'I9CHC2 {seq:08x} {expected} {charger_tag} {a.action}\n'.encode()

@@ -156,5 +156,21 @@ class Tests(unittest.TestCase):
         with self.assertRaises(TimeoutError):s.command('threads')
         self.assertEqual(len(t.writes),1)
 
+    def test_pnp_device_interface_path_and_com_fallback(self):
+        pnp_c23 = r'\\?\USB#VID_0525&PID_A4A7#S2I9100-C23#{86e0d1e0-8089-11d0-9ce4-08003e301f73}'
+        self.assertEqual(f.pnp_interface_path_from_serial('S2I9100-C23'), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path('COM17', instance=r'USB\VID_0525&PID_A4A7\S2I9100-C23'), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path('COM17', serial='S2I9100-C23'), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path(pnp_c23), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path(r'USB\VID_0525&PID_A4A7\S2I9100-C23'), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path(dict(port='COM17', instance=r'USB\VID_0525&PID_A4A7\S2I9100-C23')), pnp_c23)
+        self.assertEqual(f.resolve_serial_device_path('COM17'), r'\\.\COM17')
+        for bad in ('', 'LPT1', r'\\.\COM17', 'COM17;bad'):
+            with self.assertRaises(ValueError):
+                f.resolve_serial_device_path(bad)
+        for bad_serial in ('', 'bad\\serial', 'bad#serial', 'bad serial'):
+            with self.assertRaises(ValueError):
+                f.pnp_interface_path_from_serial(bad_serial)
+
 
 if __name__=='__main__':unittest.main()

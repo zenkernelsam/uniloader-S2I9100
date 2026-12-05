@@ -109,7 +109,7 @@ def run(package,out,seconds,wait,transport_factory=f.WinTransport,host=None):
             try:
                 device=readiness.wait_charger(host or o.Host(),profile,wait,record)
                 record('CHARGER_IDENTITY',device=device)
-                transport=transport_factory(device['port'],record)
+                transport=readiness.open_charger_transport(transport_factory,device,record)
                 end=time.monotonic()+20
                 while not receiver.ready:
                     o.require(time.monotonic()<end,'Charger READY timeout; no reopen')
