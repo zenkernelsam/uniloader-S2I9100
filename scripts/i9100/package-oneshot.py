@@ -93,6 +93,8 @@ def main():
                         help='Opt-in haptic live peripheral kernel boot-args (i9100sharedpower=1 i9100haptic=1; mutually exclusive with --periph-diag-bind; default off)')
     parser.add_argument('--sensors-live', action='store_true',
                         help='Opt-in sensors live peripheral kernel boot-arg (i9100sensors=1; mutually exclusive with --periph-diag-bind; default off)')
+    parser.add_argument('--audio-live', action='store_true',
+                        help='Opt-in audio live peripheral kernel boot-arg (i9100audio=1; mutually exclusive with --periph-diag-bind; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -209,6 +211,10 @@ def main():
         parser.error('--sensors-live requires --control')
     if args.sensors_live and args.periph_diag_bind:
         parser.error('--sensors-live and --periph-diag-bind are mutually exclusive')
+    if args.audio_live and not args.control:
+        parser.error('--audio-live requires --control')
+    if args.audio_live and args.periph_diag_bind:
+        parser.error('--audio-live and --periph-diag-bind are mutually exclusive')
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -306,6 +312,8 @@ def main():
         raise RuntimeError('Kernel lacks the explicit haptic live boot-arg capability')
     if args.sensors_live and b'i9100sensors\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit sensors live boot-arg capability')
+    if args.audio_live and b'i9100audio\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit audio live boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -378,6 +386,7 @@ def main():
         *(['--als-live'] if args.als_live else []),
         *(['--haptic-live'] if args.haptic_live else []),
         *(['--sensors-live'] if args.sensors_live else []),
+        *(['--audio-live'] if args.audio_live else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -448,7 +457,8 @@ def main():
     assert (b'i9100haptic=1' in data) == (args.periph_diag_bind or args.haptic_live)
     assert (b'i9100sharedpower=1' in data) == args.haptic_live
     assert (b'i9100sensors=1' in data) == (args.periph_diag_bind or args.sensors_live)
-    for periph_arg in (b'i9100audio=1', b'i9100camera=1', b'i9100bt=1',
+    assert (b'i9100audio=1' in data) == (args.periph_diag_bind or args.audio_live)
+    for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100mfc=1', b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
     for parent_arg in (b'i9100gpio2shared=1', b'i9100gpio2single=1', b'i9100parent=1'):
@@ -575,6 +585,7 @@ def main():
         'als_live': args.als_live,
         'haptic_live': args.haptic_live,
         'sensors_live': args.sensors_live,
+        'audio_live': args.audio_live,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),
