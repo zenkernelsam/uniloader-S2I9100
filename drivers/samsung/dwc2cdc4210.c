@@ -268,7 +268,7 @@ static const uint8_t str3[] = {
 	'O',0,'S',0,'6',0
 };
 static const uint8_t str3_charge[] = {
- 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'0',0
+ 24,3,'S',0,'2',0,'I',0,'9',0,'1',0,'0',0,'0',0,'-',0,'C',0,'2',0,'1',0
 };
 static unsigned charge_identity;
 /* A bootstrap failure can return after simplefb was registered. Internal
@@ -307,6 +307,23 @@ static uint64_t charge_trace_at;
 static unsigned charge_trace_sequence,charge_fault_saved;
 static unsigned charge_recovery_used;
 static uint32_t charge_fault_words[32];
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+static unsigned charge_usb_bc_seq;
+unsigned usbcdc4210_charge_fault_active(void)
+{
+ return charge_session.fault || charge_fault_saved;
+}
+static inline void charge_usb_bc(unsigned id)
+{
+ if(!charge_identity || charge_session.fault || charge_fault_saved)return;
+ volatile uint32_t *bc=(volatile uint32_t *)0x7ffe0400U;
+ bc[8]=0x55534250U;bc[9]=++charge_usb_bc_seq;bc[10]=id;bc[11]=charge_last_setup;
+ bc[12]=usb_ok?DIEPCTL(1):0U;
+ bc[13]=usb_ok?DTXFSTS(1):0U;
+ bc[14]=usb_ok?GINTSTS:0U;
+ bc[15]=(uint32_t)i9100_boot_charge_ticks();
+}
+#endif
 static void charge_ep0_indone(uint32_t bits);
 static void charge_ep0_new_setup(void)
 {
@@ -522,6 +539,9 @@ static void charge_ep0_indone(uint32_t bits)
   * path cancels ownership before the next poll; only a current IN frame
   * owns these completion/error bits. Owned faults still outrank XFRC. */
  if(!charge_ep0_inflight)return;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x05U);
+#endif
  if(bits&(DXEPINT_AHBERR|DXEPINT_TIMEOUT|DXEPINT_EPDISBLD)){
   charge_ep0_inflight=0;charge_ep0_state=CE0_WAIT;i9u_fault(&charge_session,I9U_IO);host_open=0;return;
  }
@@ -610,7 +630,12 @@ static void ep0_setup(void)
 
 	usbcdc_printk(KERN_INFO, "ep0: rq%02x %02x wv%04x wl%u\n",
 	       rt, rq, wv, wl);
- if(charge_identity)charge_last_setup=((uint32_t)rt<<24)|((uint32_t)rq<<16)|wv;
+ if(charge_identity){
+  charge_last_setup=((uint32_t)rt<<24)|((uint32_t)rq<<16)|wv;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  charge_usb_bc(0x03U);
+#endif
+ }
 	if (rt == 0x80 && rq == 6) {		/* GET_DESCRIPTOR dev->host */
 		switch (wv >> 8) {
 		case 1: ep0_reply(dev_desc, sizeof(dev_desc), wl); goto tail;
@@ -696,6 +721,9 @@ static void ep0_setup(void)
             i9100_chg_cancel_incomplete(&charge_control,charge_action_ready);
             host_open=0;
             i9u_dtr(&charge_session,configured && (wv&1U),i9100_boot_charge_ticks());
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+            charge_usb_bc(0x04U);
+#endif
         }else host_open=1; /* Preserve the existing loader-to-kernel handoff. */
 		ep0_status_in();
 		goto tail;
@@ -775,6 +803,9 @@ static void ep1_kick(void)
 
  ep1_transfer_total=tx_drained_total;
 
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x07U);
+#endif
 	/* s3c-hsotg sets MC(1) for every non-control IN endpoint. */
 	DIEPTSIZ(1) = (((n+bulk_mps-1U)/bulk_mps) << 19) | n | 0x20000000;
 	size_set = DIEPTSIZ(1);
@@ -783,12 +814,18 @@ static void ep1_kick(void)
 	 * HS MPS512, each <=64-byte log packet is explicitly a short packet. */
 	DIEPCTL(1) = (DIEPCTL(1) & ~(DXEPCTL_EPDIS | DXEPCTL_SNAK |
 		DXEPCTL_STALL)) | DXEPCTL_EPENA | DXEPCTL_CNAK;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x08U);
+#endif
 	for (unsigned int i = 0; i < (n + 3) / 4; i++) {
 		w = (uint32_t)pkt[i * 4] | ((uint32_t)pkt[i * 4 + 1] << 8) |
 		    ((uint32_t)pkt[i * 4 + 2] << 16) |
 		    ((uint32_t)pkt[i * 4 + 3] << 24);
 		FIFO(1) = w;
 	}
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x09U);
+#endif
 	size_fifo = DIEPTSIZ(1);
 	space_fifo = DTXFSTS(1);
 	USB_DIEPINT_ACK(1,DXEPINT_INTKNTXFEMP);	/* clear knock, like s3c-hsotg */
@@ -817,6 +854,9 @@ static void charge_ep1_complete(uint32_t ei)
  uint32_t fault=ei&(DXEPINT_AHBERR|DXEPINT_TIMEOUT|DXEPINT_EPDISBLD);
  if(!fault && !(ei&DXEPINT_XFERCOMPL))return;
  USB_DIEPINT_ACK(1,ei);
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x0aU);
+#endif
  if(fault){
   ep1_busy=0;i9100_chg_cancel_incomplete(&charge_control,charge_action_ready);
   i9u_fault(&charge_session,I9U_IO);host_open=0;return;
@@ -866,6 +906,9 @@ static void charge_trace_publish(unsigned force)
 static void charge_open_ready(void)
 {
  if(!charge_session.ready_pending || ep1_busy)return;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ charge_usb_bc(0x06U);
+#endif
  /* Only closed-session log bytes can be discarded; never reset an
   * in-flight or acknowledged action's byte-completion accounting. */
  if(!charge_control.action && !charge_control.leased && !charge_action_ready){
@@ -891,6 +934,9 @@ void usbcdc_poll(void)
 	in_poll = 1;
  if(charge_identity){
   charge_polls++;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  charge_usb_bc(0x01U);
+#endif
   (void)i9u_poll_deadline(&charge_session,i9100_boot_charge_ticks());
   if(charge_session.fault)host_open=0;
  }
@@ -951,7 +997,12 @@ void usbcdc_poll(void)
 		uint32_t ps = GRXSTS_PKTSTS(gs);
 		uint32_t ep = GRXSTS_EPNUM(gs);
 		uint32_t bc = GRXSTS_BYTECNT(gs);
-        if(charge_identity){charge_rx_count++;charge_last_rx=gs;}
+        if(charge_identity){
+         charge_rx_count++;charge_last_rx=gs;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+         charge_usb_bc(0x02U);
+#endif
+        }
 
 		if (ps == PKTSTS_SETUPRX && (!charge_identity || (ep==0 && bc==8))) {
 			uint32_t w0 = FIFO_RD(0);
@@ -1083,7 +1134,12 @@ drain:
  }
 	ep1_kick();
 	in_poll = 0;
- if(charge_identity)charge_trace_publish(0);
+ if(charge_identity){
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  charge_usb_bc(0x0bU);
+#endif
+  charge_trace_publish(0);
+ }
 }
 
 void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out)
@@ -1353,6 +1409,11 @@ void usbcdc4210_charge_identity(int enable)
   charge_polls=charge_rx_count=charge_last_rx=charge_last_setup=0;
   charge_ep0_state=CE0_WAIT;charge_ep0_inflight=charge_ep0_remaining=charge_ep0_need_zlp=0;
   charge_trace_at=0;charge_trace_sequence=charge_fault_saved=0;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+  charge_usb_bc_seq=0;
+  volatile uint32_t *bc=(volatile uint32_t *)0x7ffe0400U;
+  for(unsigned n=0;n<16U;n++)bc[n]=0;
+#endif
  }
  charge_identity=(unsigned)enable;
  /* Start before lengthy USB initialization and enumeration. Repeated

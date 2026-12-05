@@ -294,8 +294,8 @@ int main(void){
   * completed FIFO packet; one packet cannot complete both messages. */
  for(unsigned n=0;n<8 && !charge_action_ready;n++)complete();
  assert(usbcdc4210_charge_take_action()==2 && charge_control.leased);
- /* Verify C20 charger serial and WKUPINT+RXFLVL resume guard. */
- assert(sizeof(str3_charge)==24 && str3_charge[18]=='C' && str3_charge[20]=='2' && str3_charge[22]=='0');
+ /* Verify C21 charger serial and WKUPINT+RXFLVL resume guard. */
+ assert(sizeof(str3_charge)==24 && str3_charge[18]=='C' && str3_charge[20]=='2' && str3_charge[22]=='1');
  reset();host_open=charge_session.opened=0;PCGCCTL=1;DOEPCTL(0)=0;
  GINTSTS=GINTSTS_WKUPINT;usbcdc_poll();
  assert(PCGCCTL==0 && DOEPCTL(0)==EP0_OUT_ARM);
