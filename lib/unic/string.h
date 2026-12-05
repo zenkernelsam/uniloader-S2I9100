@@ -108,7 +108,11 @@ void *memmove (void *, const void *, size_t);
 #elif __arm__
 
 void *__memcpy_arm (void *__restrict, const void *__restrict, size_t);
-#define memcpy __memcpy_arm
+/* ARMv7 bare-metal runs with MMU disabled (SCTLR.M=0), making all data memory
+ * Strongly-Ordered where unaligned LDR/STR/LDRH/STRH immediately Data Abort.
+ * __memcpy_arm assumes unaligned accesses are permitted; use alignment-checked
+ * __optimized_memcpy instead. */
+#define memcpy __optimized_memcpy
 
 #endif
 

@@ -294,8 +294,18 @@ int main(void){
   * completed FIFO packet; one packet cannot complete both messages. */
  for(unsigned n=0;n<8 && !charge_action_ready;n++)complete();
  assert(usbcdc4210_charge_take_action()==2 && charge_control.leased);
- /* Verify C21 charger serial and WKUPINT+RXFLVL resume guard. */
- assert(sizeof(str3_charge)==24 && str3_charge[18]=='C' && str3_charge[20]=='2' && str3_charge[22]=='1');
+ /* Verify C22 charger serial, unaligned READY/reply formatting, and WKUPINT+RXFLVL resume guard. */
+ assert(sizeof(str3_charge)==24 && str3_charge[18]=='C' && str3_charge[20]=='2' && str3_charge[22]=='2');
+ {
+  char ubuf[72],utag[20],uldr[20];
+  for(unsigned off=0;off<4;off++){
+   memcpy(utag+off,I9100_CONTROL_TAG,17);memcpy(uldr+off,I9100_CHARGER_TAG,17);
+   unsigned rlen=i9100_chg_ready(ubuf+off,utag+off,uldr+off);
+   assert(rlen==47U && !strcmp(ubuf+off,"I9CHC2 READY " I9100_CONTROL_TAG " " I9100_CHARGER_TAG "\n"));
+   unsigned alen=i9100_chg_reply(ubuf+off,0x1234abcdU,1,1);
+   assert(alen==24U && !strcmp(ubuf+off,"I9CHC2 1234abcd OK boot\n"));
+  }
+ }
  reset();host_open=charge_session.opened=0;PCGCCTL=1;DOEPCTL(0)=0;
  GINTSTS=GINTSTS_WKUPINT;usbcdc_poll();
  assert(PCGCCTL==0 && DOEPCTL(0)==EP0_OUT_ARM);
@@ -329,5 +339,9 @@ except ValueError:pass
 else:raise AssertionError('Invalid wake probe accepted')
 (out/'result.json').write_text(json.dumps(dict(result='PASS',hardware=False,
  source_sha256={name:hashlib.sha256((repo/name).read_bytes()).hexdigest() for name in
- ('drivers/samsung/dwc2cdc4210.c','board/samsung/i9100-charge-usb-session.h','include/main/i9100-boot-charge.h','scripts/i9100/check-charge-control.py','scripts/i9100/summarize-charge-loader.py')},
+ ('drivers/samsung/dwc2cdc4210.c','board/samsung/i9100-charge-control.h','board/samsung/i9100-charge-usb-session.h','include/main/i9100-boot-charge.h','lib/unic/string.h','scripts/i9100/check-charge-control.py','scripts/i9100/summarize-charge-loader.py')},
  first_packet=decoded,limit='Production USB logic; hardware FIFO/W1C effects modeled, no physical transfer or charging proof'),indent=2)+'\n')
+string_h=(repo/'lib/unic/string.h').read_text()
+assert '#define memcpy __optimized_memcpy' in string_h and '#define memcpy __memcpy_arm' not in string_h
+control_h=(repo/'board/samsung/i9100-charge-control.h').read_text()
+assert 'memcpy(' not in control_h
