@@ -52,6 +52,7 @@ parser.add_argument('--aks-development', action='store_true')
 parser.add_argument('--setup-dev-finish',action='store_true')
 parser.add_argument('--mali-v2', action='store_true')
 parser.add_argument('--display-zc', action='store_true')
+parser.add_argument('--periph-diag-bind', action='store_true')
 parser.add_argument('--emmc-root-profile',type=Path,help='Explicit reviewed internal-root contract; paired source integrations required')
 args = parser.parse_args()
 if args.va_file_events and (not args.xpc_diag or not args.ios6_hid):
@@ -185,5 +186,6 @@ subprocess.run([sys.executable, repo / 'scripts/i9100/package-oneshot.py', '--ke
                 *(['--aks-development'] if args.aks_development else []),
                 *(['--setup-dev-finish'] if args.setup_dev_finish else []),
                 *(['--mali-v2'] if args.mali_v2 else []),
-                *(['--display-zc'] if args.display_zc else [])], check=True)
+                *(['--display-zc'] if args.display_zc else []),
+                *(['--periph-diag-bind'] if args.periph_diag_bind else [])], check=True)
 print('OFFLINE READY:', package, flush=True)

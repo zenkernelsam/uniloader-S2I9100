@@ -69,6 +69,7 @@ def main():
     parser.add_argument('--setup-dev-finish',action='store_true')
     parser.add_argument('--mali-v2', action='store_true')
     parser.add_argument('--display-zc', action='store_true')
+    parser.add_argument('--periph-diag-bind', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -179,6 +180,8 @@ def main():
         parser.error('--mali-v2 requires --control')
     if args.display_zc and not args.control:
         parser.error('--display-zc requires --control')
+    if args.periph_diag_bind and not args.control:
+        parser.error('--periph-diag-bind requires --control')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -290,6 +293,8 @@ def main():
                 command.append('-DI9100_MALI_V2_BUILD=1')
             if args.display_zc:
                 command.append('-DI9100_DISPLAY_ZC_BUILD=1')
+            if args.periph_diag_bind:
+                command.append('-DI9100_PERIPH_DIAG_BIND_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:

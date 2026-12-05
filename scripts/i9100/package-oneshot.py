@@ -83,6 +83,8 @@ def main():
                         help='Opt-in Mali-400 MP4 ABI v2 kernel boot-arg (mali_v2=1; default off)')
     parser.add_argument('--display-zc', action='store_true',
                         help='Opt-in display dual-fence zero-copy kernel boot-arg (display_zc=1; default off)')
+    parser.add_argument('--periph-diag-bind', action='store_true',
+                        help='Opt-in read-only peripheral stub diagnostic bind boot-args (8 peripherals =1; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -183,6 +185,8 @@ def main():
         parser.error('--mali-v2 requires --control')
     if args.display_zc and not args.control:
         parser.error('--display-zc requires --control')
+    if args.periph_diag_bind and not args.control:
+        parser.error('--periph-diag-bind requires --control')
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -339,6 +343,7 @@ def main():
         *(['--setup-dev-finish'] if args.setup_dev_finish else []),
         *(['--mali-v2'] if args.mali_v2 else []),
         *(['--display-zc'] if args.display_zc else []),
+        *(['--periph-diag-bind'] if args.periph_diag_bind else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -405,6 +410,10 @@ def main():
     assert (b'i9100panelsleep=1' in data) == args.panel_sleep
     assert (b'mali_v2=1' in data) == args.mali_v2
     assert (b'display_zc=1' in data) == args.display_zc
+    for periph_arg in (b'i9100als=1', b'i9100haptic=1', b'i9100sensors=1',
+                       b'i9100audio=1', b'i9100camera=1', b'i9100bt=1',
+                       b'i9100mfc=1', b'i9100wifi=1'):
+        assert (periph_arg in data) == args.periph_diag_bind
     assert 'S2I9100-OS6'.encode('utf-16le') in data
     symbols = subprocess.check_output(['arm-none-eabi-nm','-n',str(build/'uniLoader.o')],text=True)
     (output/'loader-symbols.txt').write_text(symbols)
@@ -522,6 +531,7 @@ def main():
         'setup_development_finish': args.setup_dev_finish,
         'mali_v2': args.mali_v2,
         'display_zc': args.display_zc,
+        'periph_diag_bind': args.periph_diag_bind,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),
