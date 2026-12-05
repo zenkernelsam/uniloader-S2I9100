@@ -85,6 +85,10 @@ def main():
                         help='Opt-in display dual-fence zero-copy kernel boot-arg (display_zc=1; default off)')
     parser.add_argument('--periph-diag-bind', action='store_true',
                         help='Opt-in read-only peripheral stub diagnostic bind boot-args (8 peripherals =1; default off)')
+    parser.add_argument('--parent-bootstrap', action='store_true',
+                        help='Opt-in GPIO/parent bootstrap kernel boot-args (i9100gpio2shared=1 i9100gpio2single=1 i9100parent=1; default off)')
+    parser.add_argument('--als-live', action='store_true',
+                        help='Opt-in ALS live peripheral kernel boot-arg (i9100als=1; mutually exclusive with --periph-diag-bind; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -187,6 +191,12 @@ def main():
         parser.error('--display-zc requires --control')
     if args.periph_diag_bind and not args.control:
         parser.error('--periph-diag-bind requires --control')
+    if args.parent_bootstrap and not args.control:
+        parser.error('--parent-bootstrap requires --control')
+    if args.als_live and not args.control:
+        parser.error('--als-live requires --control')
+    if args.als_live and args.periph_diag_bind:
+        parser.error('--als-live and --periph-diag-bind are mutually exclusive')
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -276,6 +286,10 @@ def main():
         raise RuntimeError('Kernel lacks the explicit Mali-400 v2 boot-arg capability')
     if args.display_zc and b'display_zc\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit display zero-copy boot-arg capability')
+    if args.parent_bootstrap and b'i9100parent\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit parent bootstrap boot-arg capability')
+    if args.als_live and b'i9100als\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit ALS live boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -344,6 +358,8 @@ def main():
         *(['--mali-v2'] if args.mali_v2 else []),
         *(['--display-zc'] if args.display_zc else []),
         *(['--periph-diag-bind'] if args.periph_diag_bind else []),
+        *(['--parent-bootstrap'] if args.parent_bootstrap else []),
+        *(['--als-live'] if args.als_live else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -410,10 +426,13 @@ def main():
     assert (b'i9100panelsleep=1' in data) == args.panel_sleep
     assert (b'mali_v2=1' in data) == args.mali_v2
     assert (b'display_zc=1' in data) == args.display_zc
-    for periph_arg in (b'i9100als=1', b'i9100haptic=1', b'i9100sensors=1',
+    assert (b'i9100als=1' in data) == (args.periph_diag_bind or args.als_live)
+    for periph_arg in (b'i9100haptic=1', b'i9100sensors=1',
                        b'i9100audio=1', b'i9100camera=1', b'i9100bt=1',
                        b'i9100mfc=1', b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
+    for parent_arg in (b'i9100gpio2shared=1', b'i9100gpio2single=1', b'i9100parent=1'):
+        assert (parent_arg in data) == args.parent_bootstrap
     assert 'S2I9100-OS6'.encode('utf-16le') in data
     symbols = subprocess.check_output(['arm-none-eabi-nm','-n',str(build/'uniLoader.o')],text=True)
     (output/'loader-symbols.txt').write_text(symbols)
@@ -532,6 +551,8 @@ def main():
         'mali_v2': args.mali_v2,
         'display_zc': args.display_zc,
         'periph_diag_bind': args.periph_diag_bind,
+        'parent_bootstrap': args.parent_bootstrap,
+        'als_live': args.als_live,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),

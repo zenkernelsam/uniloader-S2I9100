@@ -70,6 +70,8 @@ def main():
     parser.add_argument('--mali-v2', action='store_true')
     parser.add_argument('--display-zc', action='store_true')
     parser.add_argument('--periph-diag-bind', action='store_true')
+    parser.add_argument('--parent-bootstrap', action='store_true')
+    parser.add_argument('--als-live', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -182,6 +184,12 @@ def main():
         parser.error('--display-zc requires --control')
     if args.periph_diag_bind and not args.control:
         parser.error('--periph-diag-bind requires --control')
+    if args.parent_bootstrap and not args.control:
+        parser.error('--parent-bootstrap requires --control')
+    if args.als_live and not args.control:
+        parser.error('--als-live requires --control')
+    if args.als_live and args.periph_diag_bind:
+        parser.error('--als-live and --periph-diag-bind are mutually exclusive')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -295,6 +303,10 @@ def main():
                 command.append('-DI9100_DISPLAY_ZC_BUILD=1')
             if args.periph_diag_bind:
                 command.append('-DI9100_PERIPH_DIAG_BIND_BUILD=1')
+            if args.parent_bootstrap:
+                command.append('-DI9100_PARENT_BOOTSTRAP_BUILD=1')
+            if args.als_live:
+                command.append('-DI9100_ALS_LIVE_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:
