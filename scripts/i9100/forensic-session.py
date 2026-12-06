@@ -83,14 +83,21 @@ def validate_command(verb, allow_reboot_download=False, allow_panic_test=False, 
             x0,y0,x1,y1,ms = (int(value,16) for value in match.groups())
             if x0<480 and x1<480 and y0<800 and y1<800 and 80<=ms<=1500:
                 return None
-    if re.fullmatch(r'(threads|ports)( [A-Za-z0-9_.-]{1,32})?', verb):
+    if re.fullmatch(r'(threads|ports|stackshot|ipc-wait)( [A-Za-z0-9_.-]{1,32})?', verb):
         return None
+    match = re.fullmatch(r'frame2(?: ([124])(?: ([0-9a-fA-F]{1,4}))?)?', verb)
+    if match:
+        y0_str = match.group(2)
+        if y0_str is None:
+            return None
+        if (y0_str.isdigit() and int(y0_str, 10) < 800) or int(y0_str, 16) < 800:
+            return None
     match = re.fullmatch(r'read-memory ([0-9a-fA-F]{8}) ([0-9a-fA-F]{1,8})', verb)
     if match:
         addr, size = (int(x, 16) for x in match.groups())
         if DRAM_START <= addr < DRAM_END and 0 < size <= min(MAX_DATA, DRAM_END - addr):
             return addr, size
-    raise ValueError('Only status/log queries, threads/ports, or bounded DRAM reads are accepted')
+    raise ValueError('Only status/log queries, threads/ports/stackshot/ipc-wait, frame2, or bounded DRAM reads are accepted')
 
 
 class Receiver:

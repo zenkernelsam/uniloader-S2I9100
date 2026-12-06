@@ -72,6 +72,37 @@ class Tests(unittest.TestCase):
         r.feed(f'I9CTL1 00000006 OK DATA 00000000 {len(payload):08x}\n'.encode()+payload)
         self.assertTrue(r.complete);self.assertEqual(bytes(r.payload),payload)
 
+    def test_wave32a_frame2_stackshot_ipc_wait_verbs(self):
+        valid = (
+            'frame2', 'frame2 1', 'frame2 2', 'frame2 4',
+            'frame2 1 0', 'frame2 1 799', 'frame2 2 160', 'frame2 2 31f',
+            'stackshot', 'stackshot SpringBoard', 'stackshot backboardd-1.0',
+            'ipc-wait', 'ipc-wait mediaserverd', 'ipc-wait com.apple.UI',
+        )
+        for verb in valid:
+            with self.subTest(valid=verb):
+                self.assertIsNone(f.validate_command(verb))
+        invalid = (
+            'frame2 0', 'frame2 3', 'frame2 8', 'frame2 1 800', 'frame2 2 ffff',
+            'frame2 1 0 extra', 'frame2\nping', 'frame2-extra',
+            'stackshot a b', 'stackshot\nping', 'stackshot ' + 'a' * 33,
+            'ipc-wait a b', 'ipc-wait\nping', 'ipc-wait ' + 'b' * 33,
+        )
+        for verb in invalid:
+            with self.subTest(invalid=verb):
+                with self.assertRaises(ValueError):
+                    f.validate_command(verb)
+        for seq, verb, payload in (
+            (20, 'frame2 2 160', b'FRM2' + b'\x00' * 24),
+            (21, 'stackshot SpringBoard', b'thread 0x1 pc=0x80001000\n'),
+            (22, 'ipc-wait backboardd', b'port 0x1003 waitq=0x8100\n'),
+        ):
+            r = f.Receiver(TAG)
+            r.start(seq, verb)
+            r.feed(f'I9CTL1 {seq:08x} OK DATA 00000000 {len(payload):08x}\n'.encode() + payload)
+            self.assertTrue(r.complete)
+            self.assertEqual(bytes(r.payload), payload)
+
     def test_data_bounds_and_request_match(self):
         for header in ('43e00000 00008001','43e00001 00000004','43e00000 00000008'):
             r=f.Receiver(TAG);r.start(9,'read-memory 43e00000 4')
