@@ -63,6 +63,15 @@ class Tests(unittest.TestCase):
         r.feed(f'I9CTL1 00000005 OK DATA 00000000 {len(payload):08x}\n'.encode()+payload)
         self.assertTrue(r.complete);self.assertEqual(bytes(r.payload),payload)
 
+    def test_fault_log_readonly_verb_accepted(self):
+        self.assertIsNone(f.validate_command('fault-log'))
+        for bad in ('fault-log extra', 'fault-log\nping'):
+            with self.assertRaises(ValueError):f.validate_command(bad)
+        payload=b'fault-entry-0\nfault-entry-1\n'
+        r=f.Receiver(TAG);r.start(6,'fault-log')
+        r.feed(f'I9CTL1 00000006 OK DATA 00000000 {len(payload):08x}\n'.encode()+payload)
+        self.assertTrue(r.complete);self.assertEqual(bytes(r.payload),payload)
+
     def test_data_bounds_and_request_match(self):
         for header in ('43e00000 00008001','43e00001 00000004','43e00000 00000008'):
             r=f.Receiver(TAG);r.start(9,'read-memory 43e00000 4')

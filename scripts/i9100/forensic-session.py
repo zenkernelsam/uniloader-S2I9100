@@ -72,7 +72,7 @@ def validate_command(verb, allow_reboot_download=False, allow_panic_test=False, 
         return None
     if verb == 'panic-test' and allow_panic_test:
         return None
-    if verb in ('ping', 'status', 'root-status', 'panic-status', 'panic-log'):
+    if verb in ('ping', 'status', 'root-status', 'panic-status', 'panic-log', 'fault-log'):
         return None
     if allow_input_test:
         match = re.fullmatch(r'hid-(?:home|power) ([0-9a-f]{1,4})', verb)
