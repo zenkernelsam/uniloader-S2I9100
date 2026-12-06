@@ -105,6 +105,10 @@ def main():
                         help='Opt-in Exynos 4210 ARMCLK 1200 MHz kernel boot-arg (i9100cpu1200=1; default off)')
     parser.add_argument('--l2-cache', action='store_true',
                         help='Opt-in Exynos 4210 PL310 L2 cache kernel boot-arg (i9100l2cache=1; default off)')
+    parser.add_argument('--sandbox-dev', action='store_true',
+                        help='Opt-in system-wide Sandbox development allowlist kernel boot-arg (i9100sandboxdev=1; default off)')
+    parser.add_argument('--canvas-320', action='store_true',
+                        help='Opt-in 320x534 logical canvas and 4-byte _isClassic patch kernel boot-arg (i9100canvas320=1; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -243,6 +247,10 @@ def main():
         parser.error('--cpu-1200 requires --control')
     if args.l2_cache and not args.control:
         parser.error('--l2-cache requires --control')
+    if args.sandbox_dev and not args.control:
+        parser.error('--sandbox-dev requires --control')
+    if args.canvas_320 and not args.control:
+        parser.error('--canvas-320 requires --control')
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -350,6 +358,10 @@ def main():
         raise RuntimeError('Kernel lacks the explicit CPU 1200 MHz boot-arg capability')
     if args.l2_cache and b'i9100l2cache\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit L2 cache boot-arg capability')
+    if args.sandbox_dev and b'i9100sandboxdev\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit Sandbox dev boot-arg capability')
+    if args.canvas_320 and b'i9100canvas320\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit 320x534 canvas boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -429,6 +441,8 @@ def main():
         *(['--wdt-live'] if args.wdt_live else []),
         *(['--cpu-1200'] if args.cpu_1200 else []),
         *(['--l2-cache'] if args.l2_cache else []),
+        *(['--sandbox-dev'] if args.sandbox_dev else []),
+        *(['--canvas-320'] if args.canvas_320 else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -508,6 +522,8 @@ def main():
     assert (b'i9100wdtlive=1' in data) == args.wdt_live
     assert (b'i9100cpu1200=1' in data) == args.cpu_1200
     assert (b'i9100l2cache=1' in data) == args.l2_cache
+    assert (b'i9100sandboxdev=1' in data) == args.sandbox_dev
+    assert (b'i9100canvas320=1' in data) == args.canvas_320
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
@@ -642,6 +658,8 @@ def main():
         'wdt_live': args.wdt_live,
         'cpu_1200': args.cpu_1200,
         'l2_cache': args.l2_cache,
+        'sandbox_dev': args.sandbox_dev,
+        'canvas_320': args.canvas_320,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),
