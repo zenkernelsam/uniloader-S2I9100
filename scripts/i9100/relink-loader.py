@@ -42,6 +42,8 @@ def main():
     parser.add_argument('--ui-retina-assets',action='store_true')
     parser.add_argument('--ui-keep-awake',action='store_true')
     parser.add_argument('--setup-native-layout',action='store_true')
+    parser.add_argument('--setup-native-all',action='store_true')
+    parser.add_argument('--fast-ui',action='store_true')
     parser.add_argument('--setup-background-fit',action='store_true')
     parser.add_argument('--ui-density',type=int,choices=(1333,1500))
     parser.add_argument('--ui-density-metrics',action='store_true')
@@ -97,26 +99,30 @@ def main():
         configured=re.search(r'^#define CONFIG_XNU_CMDLINE (.+)$',config,re.M)
         if not configured or re.search(r'(?:\s|\")(?:(?:rd|rootdev)=)',configured[1]):
             parser.error('Configured rootdev/rd conflicts with explicit internal-root selection')
-    if args.audio_property_lock and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.fast_ui and not args.control:
+        parser.error('--fast-ui requires --control')
+    if args.audio_property_lock and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--audio-property-lock requires --control, --xpc-diag and --ios6-hid')
-    if args.launchd_listener_guard and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.launchd_listener_guard and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--launchd-listener-guard requires --control, --xpc-diag and --ios6-hid')
-    if args.quiet_charge_feedback and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.quiet_charge_feedback and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--quiet-charge-feedback requires --control, --xpc-diag and --ios6-hid')
     if args.hid_execution_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--hid-execution-trace requires --control, --xpc-diag and --ios6-hid')
-    if args.hid_fixed_cadence and not args.hid_execution_trace:
+    if args.hid_fixed_cadence and not args.hid_execution_trace and not (args.fast_ui and args.control and args.ios6_hid):
         parser.error('--hid-fixed-cadence requires --hid-execution-trace')
     if args.slab_publication_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--slab-publication-trace requires --control, --xpc-diag and --ios6-hid')
     if args.ui_execution_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--ui-execution-trace requires --control, --xpc-diag and --ios6-hid')
-    if args.ui_retina_assets and not args.ui_execution_trace:
+    if args.ui_retina_assets and not args.ui_execution_trace and not (args.fast_ui and args.control and args.ios6_hid):
         parser.error('--ui-retina-assets requires --ui-execution-trace')
     if args.ui_keep_awake and not args.ui_retina_assets:
         parser.error('--ui-keep-awake requires --ui-retina-assets')
     if args.setup_native_layout and not args.ui_retina_assets:
         parser.error('--setup-native-layout requires the verified --ui-retina-assets baseline')
+    if args.setup_native_all and not args.setup_native_layout:
+        parser.error('--setup-native-all requires --setup-native-layout')
     if args.setup_background_fit and not args.setup_native_layout:
         parser.error('--setup-background-fit requires --setup-native-layout')
     if args.ui_density and not args.setup_native_layout:
@@ -125,9 +131,9 @@ def main():
         parser.error('--ui-density-metrics requires --ui-density')
     if args.ui_canvas and (not args.setup_native_layout or args.ui_density):
         parser.error('--ui-canvas requires native layout and the original integer display scale')
-    if args.system_sounds_unavailable and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.system_sounds_unavailable and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--system-sounds-unavailable requires --control, --xpc-diag and --ios6-hid')
-    if args.ls_ui_timeout and (not args.control or not args.xpc_diag):
+    if args.ls_ui_timeout and (not args.control or (not args.xpc_diag and not args.fast_ui)):
         parser.error('--ls-ui-timeout requires --control and --xpc-diag')
     if args.control and (not args.control_tag or len(args.control_tag) != 16 or
             any(c not in '0123456789abcdef' for c in args.control_tag)):
@@ -140,10 +146,12 @@ def main():
         parser.error('--va-file-events requires control, XPC diagnostics and iOS6')
     if args.charge_diag and not args.control:
         parser.error('--charge-diag requires --control')
-    if args.panel_sleep and (not args.control or not args.charge_diag):
+    if args.panel_sleep and (not args.control or (not args.charge_diag and not args.fast_ui)):
         parser.error('--panel-sleep requires control and retained charge diagnostics')
     if args.charge_probe and not args.charge_diag:
         parser.error('--charge-probe requires --charge-diag')
+    if args.charge_probe and args.fast_ui:
+        parser.error('--charge-probe and --fast-ui are mutually exclusive')
     if args.standalone_charge and not args.control:
         parser.error('--standalone-charge requires --control')
     if args.charge_usb_timeout and (not args.standalone_charge or not 120<=args.charge_usb_timeout<=600):
@@ -164,7 +172,7 @@ def main():
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
         parser.error('--mdns-development requires --control')
-    if args.assets_development and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.assets_development and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--assets-development requires control, xpc diagnostics and iOS6')
     if args.panic_recovery and not args.control:
         parser.error('--panic-recovery requires --control')
@@ -283,6 +291,10 @@ def main():
                 command.append('-DI9100_UI_KEEP_AWAKE_BUILD=1')
             if args.setup_native_layout:
                 command.append('-DI9100_SETUP_NATIVE_LAYOUT_BUILD=1')
+            if args.setup_native_all:
+                command.append('-DI9100_SETUP_NATIVE_ALL_BUILD=1')
+            if args.fast_ui:
+                command.append('-DI9100_FAST_UI_BUILD=1')
             if args.setup_background_fit:
                 command.append('-DI9100_SETUP_BACKGROUND_FIT_BUILD=1')
             if args.ui_density:

@@ -48,6 +48,8 @@ def main():
     parser.add_argument('--ui-retina-assets',action='store_true',help='Use original UIImage 2x shared-asset preference for the exact Setup Next image')
     parser.add_argument('--ui-keep-awake',action='store_true',help='Development: only Setup uses the original idleTimerDisabled API')
     parser.add_argument('--setup-native-layout',action='store_true',help='Platform preference: only UUID-matched iOS6 Setup launches with CLASSIC=0')
+    parser.add_argument('--setup-native-all',action='store_true',help='Wave 27: opt-in i9100setupnative=2 unified full-viewport native layout across apps (requires --setup-native-layout; default off)')
+    parser.add_argument('--fast-ui',action='store_true',help='Wave 27: opt-in smooth daily profile suppressing 6 high-frequency sync traces and kprintf=1 while preserving control and functional patches (default off)')
     parser.add_argument('--setup-background-fit',action='store_true',help='Fit only the original Setup Linen UIImageView through native view APIs')
     parser.add_argument('--ui-density',type=int,choices=(1333,1500),help='Default-off density qualification for original iOS6 BB/SB/Setup')
     parser.add_argument('--ui-density-metrics',action='store_true',help='Experimental original UIKit metrics publication calibration')
@@ -112,26 +114,30 @@ def main():
         emmc_spec=importlib.util.spec_from_file_location('emmc_boot_contract',Path(__file__).with_name('emmc-boot-contract.py'))
         emmc_module=importlib.util.module_from_spec(emmc_spec);emmc_spec.loader.exec_module(emmc_module)
         emmc_contract,emmc_manifest=emmc_module.read_prepared(args.emmc_root_profile,require_reviewed=True)
-    if args.audio_property_lock and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.fast_ui and not args.control:
+        parser.error('--fast-ui requires --control')
+    if args.audio_property_lock and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--audio-property-lock requires --control, --xpc-diag and --ios6-hid')
-    if args.launchd_listener_guard and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.launchd_listener_guard and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--launchd-listener-guard requires --control, --xpc-diag and --ios6-hid')
-    if args.quiet_charge_feedback and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.quiet_charge_feedback and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--quiet-charge-feedback requires --control, --xpc-diag and --ios6-hid')
     if args.hid_execution_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--hid-execution-trace requires --control, --xpc-diag and --ios6-hid')
-    if args.hid_fixed_cadence and not args.hid_execution_trace:
+    if args.hid_fixed_cadence and not args.hid_execution_trace and not (args.fast_ui and args.control and args.ios6_hid):
         parser.error('--hid-fixed-cadence requires --hid-execution-trace')
     if args.slab_publication_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--slab-publication-trace requires --control, --xpc-diag and --ios6-hid')
     if args.ui_execution_trace and (not args.control or not args.xpc_diag or not args.ios6_hid):
         parser.error('--ui-execution-trace requires --control, --xpc-diag and --ios6-hid')
-    if args.ui_retina_assets and not args.ui_execution_trace:
+    if args.ui_retina_assets and not args.ui_execution_trace and not (args.fast_ui and args.control and args.ios6_hid):
         parser.error('--ui-retina-assets requires --ui-execution-trace')
     if args.ui_keep_awake and not args.ui_retina_assets:
         parser.error('--ui-keep-awake requires --ui-retina-assets')
     if args.setup_native_layout and not args.ui_retina_assets:
         parser.error('--setup-native-layout requires the verified --ui-retina-assets baseline')
+    if args.setup_native_all and not args.setup_native_layout:
+        parser.error('--setup-native-all requires --setup-native-layout')
     if args.setup_background_fit and not args.setup_native_layout:
         parser.error('--setup-background-fit requires --setup-native-layout')
     if args.ui_density and not args.setup_native_layout:
@@ -140,9 +146,9 @@ def main():
         parser.error('--ui-density-metrics requires --ui-density')
     if args.ui_canvas and (not args.setup_native_layout or args.ui_density):
         parser.error('--ui-canvas requires native layout and the original integer display scale')
-    if args.system_sounds_unavailable and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.system_sounds_unavailable and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--system-sounds-unavailable requires --control, --xpc-diag and --ios6-hid')
-    if args.ls_ui_timeout and (not args.control or not args.xpc_diag):
+    if args.ls_ui_timeout and (not args.control or (not args.xpc_diag and not args.fast_ui)):
         parser.error('--ls-ui-timeout requires --control and --xpc-diag')
     if args.ls_bootstrap and not args.control:
         parser.error('--ls-bootstrap requires --control')
@@ -150,10 +156,12 @@ def main():
         parser.error('--xpc-diag requires --control')
     if args.charge_diag and not args.control:
         parser.error('--charge-diag requires --control')
-    if args.panel_sleep and (not args.control or not args.charge_diag):
+    if args.panel_sleep and (not args.control or (not args.charge_diag and not args.fast_ui)):
         parser.error('--panel-sleep requires control and retained charge diagnostics')
     if args.charge_probe and not args.charge_diag:
         parser.error('--charge-probe requires --charge-diag')
+    if args.charge_probe and args.fast_ui:
+        parser.error('--charge-probe and --fast-ui are mutually exclusive')
     if args.standalone_charge and not args.control:
         parser.error('--standalone-charge requires --control')
     if args.charge_art and not args.standalone_charge:
@@ -175,7 +183,7 @@ def main():
         parser.error('--tcc-development requires --control')
     if args.mdns_development and not args.control:
         parser.error('--mdns-development requires --control')
-    if args.assets_development and (not args.control or not args.xpc_diag or not args.ios6_hid):
+    if args.assets_development and (not args.control or (not args.xpc_diag and not args.fast_ui) or not args.ios6_hid):
         parser.error('--assets-development requires control, xpc diagnostics and iOS6')
     if args.panic_recovery and not args.control:
         parser.error('--panic-recovery requires --control')
@@ -256,13 +264,13 @@ def main():
         raise RuntimeError('Kernel lacks the explicit launchd listener guard capability')
     if args.quiet_charge_feedback and b'i9100quietcharge\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit charging feedback diagnostic')
-    if args.hid_execution_trace and b'i9100hidtrace\0' not in raw_data:
+    if args.hid_execution_trace and not args.fast_ui and b'i9100hidtrace\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit HID execution diagnostic')
     if args.hid_fixed_cadence and b'i9100hidcadence\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit fixed-cadence capability restoration')
-    if args.slab_publication_trace and b'i9100slabtrace\0' not in raw_data:
+    if args.slab_publication_trace and not args.fast_ui and b'i9100slabtrace\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit slab publication diagnostic')
-    if args.ui_execution_trace and b'i9100uitrace\0' not in raw_data:
+    if args.ui_execution_trace and not args.fast_ui and b'i9100uitrace\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit Setup UIKit execution diagnostic')
     if args.ui_retina_assets and b'i9100uiretina'+bytes([0]) not in raw_data:
         raise RuntimeError('Kernel lacks the explicit Setup shared-asset preference')
@@ -280,7 +288,7 @@ def main():
         raise RuntimeError('Kernel lacks the experimental metric-publication capability')
     if args.system_sounds_unavailable and b'i9100nosound\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit system-sound unavailability capability')
-    if args.va_file_events and b'i9100vafileevents\0' not in raw_data:
+    if args.va_file_events and not args.fast_ui and b'i9100vafileevents\0' not in raw_data:
         raise RuntimeError('Kernel lacks immutable VirtualAudio event capability')
     if args.reboot_download_fallback and b'i9100rebootdownload\0' not in raw_data:
         raise RuntimeError('Kernel lacks the i9100 PE reboot recovery capability')
@@ -364,6 +372,8 @@ def main():
         *(['--ui-retina-assets'] if args.ui_retina_assets else []),
         *(['--ui-keep-awake'] if args.ui_keep_awake else []),
         *(['--setup-native-layout'] if args.setup_native_layout else []),
+        *(['--setup-native-all'] if args.setup_native_all else []),
+        *(['--fast-ui'] if args.fast_ui else []),
         *(['--setup-background-fit'] if args.setup_background_fit else []),
         *(['--ui-density',str(args.ui_density)] if args.ui_density else []),
         *(['--ui-density-metrics'] if args.ui_density_metrics else []),
@@ -423,9 +433,12 @@ def main():
         assert b'i9100control=1' in data
     if args.ls_bootstrap:
         assert b'i9100lsbootstrap=1' in data
-    if args.xpc_diag:
-        assert b'i9100xpcdiag=1' in data
-    assert (b'i9100vafileevents=1' in data)==args.va_file_events
+    assert (b'i9100xpcdiag=1' in data) == (args.xpc_diag and not args.fast_ui)
+    assert (b'i9100vafileevents=1' in data) == (args.va_file_events and not args.fast_ui)
+    assert (b'i9100chargediag=1' in data) == (args.charge_diag and not args.fast_ui)
+    assert (b'kprintf=1' in data) == (not args.fast_ui)
+    if args.fast_ui:
+        assert b'debug=0x146' in data and b'debug=0x14e' not in data
     if args.reboot_download_fallback:
         assert b'i9100rebootdownload=1' in data
     assert (b'i9100wdtreboottest=1' in data)==args.wdt_reboot_test
@@ -448,13 +461,14 @@ def main():
     assert (b'i9100audiolock=1' in data) == args.audio_property_lock
     assert (b'i9100launchdguard=1' in data) == args.launchd_listener_guard
     assert (b'i9100quietcharge=1' in data) == args.quiet_charge_feedback
-    assert (b'i9100hidtrace=1' in data) == args.hid_execution_trace
+    assert (b'i9100hidtrace=1' in data) == (args.hid_execution_trace and not args.fast_ui)
     assert (b'i9100hidcadence=1' in data) == args.hid_fixed_cadence
-    assert (b'i9100slabtrace=1' in data) == args.slab_publication_trace
-    assert (b'i9100uitrace=1' in data) == args.ui_execution_trace
+    assert (b'i9100slabtrace=1' in data) == (args.slab_publication_trace and not args.fast_ui)
+    assert (b'i9100uitrace=1' in data) == (args.ui_execution_trace and not args.fast_ui)
     assert (b'i9100uiretina=1' in data) == args.ui_retina_assets
     assert (b'i9100uikeepawake=1' in data) == args.ui_keep_awake
-    assert (b'i9100setupnative=1' in data) == args.setup_native_layout
+    assert (b'i9100setupnative=1' in data) == (args.setup_native_layout and not args.setup_native_all)
+    assert (b'i9100setupnative=2' in data) == args.setup_native_all
     assert (b'i9100setupbg=1' in data) == args.setup_background_fit
     for density in (1333,1500):
         assert (f'i9100uidensity={density}'.encode() in data) == (args.ui_density==density)
@@ -534,6 +548,8 @@ def main():
         'ui_retina_assets': args.ui_retina_assets,
         'ui_keep_awake': args.ui_keep_awake,
         'setup_native_layout': args.setup_native_layout,
+        'setup_native_all': args.setup_native_all,
+        'fast_ui': args.fast_ui,
         'setup_background_fit': args.setup_background_fit,
         'ui_density': args.ui_density,
         'ui_density_metrics': args.ui_density_metrics,
