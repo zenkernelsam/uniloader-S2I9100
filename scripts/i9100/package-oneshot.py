@@ -27,6 +27,23 @@ def run(argv, cwd, log):
         raise RuntimeError(f'Command failed; see {log}')
 
 
+def extract_loader_cmdline(loader_bytes: bytes) -> bytes:
+    marker = b'-v keepsyms=1 '
+    idx = loader_bytes.find(marker)
+    if idx < 0:
+        raise AssertionError('Could not locate uniLoader effective cmdline in loader image')
+    end = loader_bytes.index(b'\x00', idx)
+    return loader_bytes[idx:end]
+
+
+def loader_boot_cmdline(zimage_data: bytes, sym: dict[str, int]) -> bytes:
+    """Return uniLoader's compiled cmdline from the pre-payload header,
+    excluding embedded compressed kernel/DTB payloads after __payload_start."""
+    payload_offset = sym['__payload_start'] - 0x48000000
+    assert 0 < payload_offset <= len(zimage_data), f'Invalid __payload_start offset: {payload_offset}'
+    return extract_loader_cmdline(zimage_data[:payload_offset])
+
+
 def main():
     if os.environ.get('I9100_CPU_CAPPED') != '1':
         os.execvpe('taskset', ['taskset','-c','0-13','nice','-n10','ionice','-c2','-n7',
@@ -491,6 +508,11 @@ def main():
     shutil.copyfile(kernel, output/'mach_kernel')
     shutil.copyfile(kernel.with_name('mach_kernel.sys'), output/'mach_kernel.sys')
     data = (output/'zImage').read_bytes()
+    symbols = subprocess.check_output(['arm-none-eabi-nm','-n',str(build/'uniLoader.o')],text=True)
+    (output/'loader-symbols.txt').write_text(symbols)
+    sym = {row.split()[2]: int(row.split()[0],16) for row in symbols.splitlines()
+        if len(row.split()) == 3 and row.split()[0][0] in '0123456789abcdef'}
+    loader_cmdline = loader_boot_cmdline(data, sym)
     if charger_tag:
         assert b'I9CHC2 READY ' in data and (charger_tag+'\0').encode() in data
         assert ('I9CLK1 '+sha(kernel)[:16]+' '+charger_tag+'\0').encode() in data,'Clock record producer tag was not compiled into the actual board'
@@ -569,17 +591,13 @@ def main():
     assert (b'i9100uicanvas=720' in data) == args.retina_720
     assert (b'i9100uicanvas=640' in data) == args.retina_640
     assert (b'i9100mali267=1' in data) == args.mali_267
-    assert (b'mali_gl_shim=1' in data) == args.mali_gl_shim
+    assert (b'mali_gl_shim=1' in loader_cmdline.split()) == args.mali_gl_shim
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
     for parent_arg in (b'i9100gpio2shared=1', b'i9100gpio2single=1', b'i9100parent=1'):
         assert (parent_arg in data) == args.parent_bootstrap
     assert 'S2I9100-OS6'.encode('utf-16le') in data
-    symbols = subprocess.check_output(['arm-none-eabi-nm','-n',str(build/'uniLoader.o')],text=True)
-    (output/'loader-symbols.txt').write_text(symbols)
-    sym = {row.split()[2]: int(row.split()[0],16) for row in symbols.splitlines()
-        if len(row.split()) == 3 and row.split()[0][0] in '0123456789abcdef'}
     if args.standalone_charge:
         assert all(name in sym for name in ('i9100_boot_charge_service','i9100_boot_charge_stage','i9100_boot_charge_finish','i9100_boot_charge_failure'))
         for name,version in (('i9100_lpm_wake_route_version',2),('i9100_charge_usb_poll_version',1),('i9100_lpm_wait_policy_version',1),('i9100_lpm_wfi_enabled',0)):

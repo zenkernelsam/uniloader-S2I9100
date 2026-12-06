@@ -236,7 +236,8 @@ class TestWave37B2Switches(unittest.TestCase):
         self.assertIn("if args.display_zc and b'display_zc\\0' not in raw_data:", pkg_src)
         self.assertIn("*(['--mali-gl-shim'] if args.mali_gl_shim else []),", pkg_src)
         self.assertIn("*(['--display-zc'] if args.display_zc else []),", pkg_src)
-        self.assertIn("assert (b'mali_gl_shim=1' in data) == args.mali_gl_shim", pkg_src)
+        self.assertIn("assert (b'mali_gl_shim=1' in loader_cmdline.split()) == args.mali_gl_shim", pkg_src)
+        self.assertNotIn("assert (b'mali_gl_shim=1' in data) == args.mali_gl_shim", pkg_src)
         self.assertIn("assert (b'display_zc=1' in data) == args.display_zc", pkg_src)
         self.assertIn("'mali_gl_shim': args.mali_gl_shim,", pkg_src)
         self.assertIn("'display_zc': args.display_zc,", pkg_src)
@@ -246,6 +247,73 @@ class TestWave37B2Switches(unittest.TestCase):
         self.assertIn("parser.add_argument('--display-zc'", build_src)
         self.assertIn("'mali_gl_shim':args.mali_gl_shim", build_src)
         self.assertIn("'display_zc':args.display_zc", build_src)
+
+    def test_09_mali_gl_shim_payload_log_literal_no_false_positive(self):
+        """Wave 37D-2 regression: kernel payload containing log literal
+        '(mali_gl_shim=1 -> ...)' must not trigger a false positive when
+        --mali-gl-shim is OFF, while still strictly detecting it when ON."""
+        pkg_mod = load_module('package_oneshot_wave37d2', PACKAGE_SCRIPT)
+        kernel_payload = (
+            b'\x00' * 128
+            + b'mali: shim gate (mali_gl_shim=1 -> enabled)\x00'
+            + b'mali_gl_shim=1\x00'
+            + b'\xff' * 128
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            # Stage A: --mali-gl-shim OFF (control + retina-720 + mali-267)
+            obj_off = Path(tmp) / 'load-kernel-off.o'
+            res_off = subprocess.run(
+                build_load_kernel_cmd(
+                    obj_off,
+                    [
+                        '-DI9100_CONTROL_BUILD=1',
+                        '-DI9100_CONTROL_TAG="0123456789abcdef"',
+                        '-DI9100_RETINA_720_BUILD=1',
+                        '-DI9100_MALI_267_BUILD=1',
+                    ],
+                ),
+                cwd=REPO, capture_output=True, text=True,
+            )
+            self.assertEqual(res_off.returncode, 0, res_off.stderr)
+            header_off = obj_off.read_bytes()
+            pad_off = (-len(header_off)) & 0xfff
+            payload_offset_off = len(header_off) + pad_off
+            fake_zimage_off = header_off + (b'\x00' * pad_off) + kernel_payload
+            sym_off = {'__payload_start': 0x48000000 + payload_offset_off}
+
+            # Confirm raw full-zImage scan would have false-positived
+            self.assertIn(b'mali_gl_shim=1', fake_zimage_off)
+            cmdline_off = pkg_mod.loader_boot_cmdline(fake_zimage_off, sym_off)
+            self.assertNotIn(b'mali_gl_shim=1', cmdline_off.split())
+            self.assertIn(b'i9100uicanvas=720', cmdline_off.split())
+            self.assertIn(b'i9100mali267=1', cmdline_off.split())
+
+            # Stage B: --mali-gl-shim ON
+            obj_on = Path(tmp) / 'load-kernel-on.o'
+            res_on = subprocess.run(
+                build_load_kernel_cmd(
+                    obj_on,
+                    [
+                        '-DI9100_CONTROL_BUILD=1',
+                        '-DI9100_CONTROL_TAG="0123456789abcdef"',
+                        '-DI9100_RETINA_720_BUILD=1',
+                        '-DI9100_MALI_267_BUILD=1',
+                        '-DI9100_MALI_GL_SHIM_BUILD=1',
+                    ],
+                ),
+                cwd=REPO, capture_output=True, text=True,
+            )
+            self.assertEqual(res_on.returncode, 0, res_on.stderr)
+            header_on = obj_on.read_bytes()
+            pad_on = (-len(header_on)) & 0xfff
+            payload_offset_on = len(header_on) + pad_on
+            # Verify strict detection both with and without payload literal
+            for payload in (kernel_payload, b'\x00' * 256):
+                fake_zimage_on = header_on + (b'\x00' * pad_on) + payload
+                sym_on = {'__payload_start': 0x48000000 + payload_offset_on}
+                cmdline_on = pkg_mod.loader_boot_cmdline(fake_zimage_on, sym_on)
+                self.assertIn(b'mali_gl_shim=1', cmdline_on.split())
+                self.assertEqual(cmdline_on.split().count(b'mali_gl_shim=1'), 1)
 
 
 if __name__ == '__main__':
