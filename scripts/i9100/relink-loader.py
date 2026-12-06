@@ -80,6 +80,7 @@ def main():
     parser.add_argument('--mfc-live', action='store_true')
     parser.add_argument('--wdt-live', action='store_true')
     parser.add_argument('--cpu-1200', action='store_true')
+    parser.add_argument('--l2-cache', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -226,6 +227,8 @@ def main():
         parser.error('--wdt-live requires --control')
     if args.cpu_1200 and not args.control:
         parser.error('--cpu-1200 requires --control')
+    if args.l2_cache and not args.control:
+        parser.error('--l2-cache requires --control')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -359,6 +362,8 @@ def main():
                 command.append('-DI9100_WDT_LIVE_BUILD=1')
             if args.cpu_1200:
                 command.append('-DI9100_CPU_1200_BUILD=1')
+            if args.l2_cache:
+                command.append('-DI9100_L2_CACHE_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:
