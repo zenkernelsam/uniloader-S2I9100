@@ -83,8 +83,24 @@ def main():
     parser.add_argument('--l2-cache', action='store_true')
     parser.add_argument('--sandbox-dev', action='store_true')
     parser.add_argument('--canvas-320', action='store_true')
+    parser.add_argument('--display-scale', type=int, choices=(1, 2), default=None)
+    parser.add_argument('--retina-720', action='store_true')
+    parser.add_argument('--retina-640', action='store_true')
+    parser.add_argument('--mali-267', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
+    if args.retina_720 and args.retina_640:
+        parser.error('--retina-720 and --retina-640 are mutually exclusive')
+    if args.retina_720 and args.canvas_320:
+        parser.error('--retina-720 and --canvas-320 are mutually exclusive')
+    if args.retina_640 and args.canvas_320:
+        parser.error('--retina-640 and --canvas-320 are mutually exclusive')
+    if (args.retina_720 or args.retina_640) and args.ui_canvas:
+        parser.error('--retina-720/--retina-640 and --ui-canvas are mutually exclusive')
+    if (args.retina_720 or args.retina_640) and args.display_scale == 1:
+        parser.error('--retina-720/--retina-640 conflict with --display-scale 1')
+    effective_display_scale = 2 if (args.retina_720 or args.retina_640) else (
+        args.display_scale if args.display_scale is not None else 1)
     emmc_profile=None
     if args.emmc_root_profile:
         if not args.control or not args.dtb_blob or 'arch/arm/load-kernel.c' not in args.sources:
@@ -98,7 +114,8 @@ def main():
         import importlib.util
         payload_spec=importlib.util.spec_from_file_location('payloads',Path(__file__).with_name('prepare-payloads.py'))
         payload_module=importlib.util.module_from_spec(payload_spec);payload_spec.loader.exec_module(payload_module)
-        expected_tree=emmc_profile.add_device_tree(payload_module.device_tree(),contract)
+        expected_tree=emmc_profile.add_device_tree(
+            payload_module.device_tree(display_scale=effective_display_scale),contract)
         if args.dtb_blob.read_bytes()!=expected_tree:parser.error('DT does not exactly carry the reviewed native /chosen boot contract')
         config=(repo/'include/generated/autoconf.h').read_text()
         configured=re.search(r'^#define CONFIG_XNU_CMDLINE (.+)$',config,re.M)
@@ -235,6 +252,12 @@ def main():
         parser.error('--sandbox-dev requires --control')
     if args.canvas_320 and not args.control:
         parser.error('--canvas-320 requires --control')
+    if args.retina_720 and not args.control:
+        parser.error('--retina-720 requires --control')
+    if args.retina_640 and not args.control:
+        parser.error('--retina-640 requires --control')
+    if args.mali_267 and not args.control:
+        parser.error('--mali-267 requires --control')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -374,6 +397,12 @@ def main():
                 command.append('-DI9100_SANDBOX_DEV_BUILD=1')
             if args.canvas_320:
                 command.append('-DI9100_CANVAS_320_BUILD=1')
+            if args.retina_720:
+                command.append('-DI9100_RETINA_720_BUILD=1')
+            if args.retina_640:
+                command.append('-DI9100_RETINA_640_BUILD=1')
+            if args.mali_267:
+                command.append('-DI9100_MALI_267_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:

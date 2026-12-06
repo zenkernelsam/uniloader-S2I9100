@@ -109,6 +109,14 @@ def main():
                         help='Opt-in system-wide Sandbox development allowlist kernel boot-arg (i9100sandboxdev=1; default off)')
     parser.add_argument('--canvas-320', action='store_true',
                         help='Opt-in 320x534 logical canvas and 4-byte _isClassic patch kernel boot-arg (i9100canvas320=1; default off)')
+    parser.add_argument('--display-scale', type=int, choices=(1, 2), default=None,
+                        help='Opt-in DeviceTree /chosen/display-scale uint32 value (1 or 2; default 1, auto 2 with --retina-720/--retina-640)')
+    parser.add_argument('--retina-720', action='store_true',
+                        help='Opt-in 720x1200 @2x Retina canvas (display-scale=2 + i9100uicanvas=720; mutually exclusive with --canvas-320/--retina-640/--ui-canvas; default off)')
+    parser.add_argument('--retina-640', action='store_true',
+                        help='Opt-in 640x1066 @2x Retina canvas (display-scale=2 + i9100uicanvas=640; mutually exclusive with --canvas-320/--retina-720/--ui-canvas; default off)')
+    parser.add_argument('--mali-267', action='store_true',
+                        help='Opt-in Mali-400 267 MHz clock gate kernel boot-arg (i9100mali267=1; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -251,6 +259,24 @@ def main():
         parser.error('--sandbox-dev requires --control')
     if args.canvas_320 and not args.control:
         parser.error('--canvas-320 requires --control')
+    if args.retina_720 and not args.control:
+        parser.error('--retina-720 requires --control')
+    if args.retina_640 and not args.control:
+        parser.error('--retina-640 requires --control')
+    if args.mali_267 and not args.control:
+        parser.error('--mali-267 requires --control')
+    if args.retina_720 and args.retina_640:
+        parser.error('--retina-720 and --retina-640 are mutually exclusive')
+    if args.retina_720 and args.canvas_320:
+        parser.error('--retina-720 and --canvas-320 are mutually exclusive')
+    if args.retina_640 and args.canvas_320:
+        parser.error('--retina-640 and --canvas-320 are mutually exclusive')
+    if (args.retina_720 or args.retina_640) and args.ui_canvas:
+        parser.error('--retina-720/--retina-640 and --ui-canvas are mutually exclusive')
+    if (args.retina_720 or args.retina_640) and args.display_scale == 1:
+        parser.error('--retina-720/--retina-640 conflict with --display-scale 1')
+    effective_display_scale = 2 if (args.retina_720 or args.retina_640) else (
+        args.display_scale if args.display_scale is not None else 1)
     if args.control_bootargs_only and not args.control:
         parser.error('--control-bootargs-only requires --control')
     output = args.output.resolve()
@@ -266,7 +292,7 @@ def main():
     dt_spec=importlib.util.spec_from_file_location('i9100_dt',helpers/'prepare-payloads.py')
     dt_module=importlib.util.module_from_spec(dt_spec);dt_spec.loader.exec_module(dt_module)
     dt_blob=output/'dtb'
-    dt_bytes=dt_module.device_tree()
+    dt_bytes=dt_module.device_tree(display_scale=effective_display_scale)
     if emmc_contract:dt_bytes=emmc_module.add_device_tree(dt_bytes,emmc_contract)
     dt_blob.write_bytes(dt_bytes)
     raw = output/'Image.raw'
@@ -362,6 +388,10 @@ def main():
         raise RuntimeError('Kernel lacks the explicit Sandbox dev boot-arg capability')
     if args.canvas_320 and b'i9100canvas320\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit 320x534 canvas boot-arg capability')
+    if (args.retina_720 or args.retina_640) and b'i9100uicanvas\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit Retina render canvas capability')
+    if args.mali_267 and b'i9100mali267\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit Mali-400 267 MHz boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -443,6 +473,10 @@ def main():
         *(['--l2-cache'] if args.l2_cache else []),
         *(['--sandbox-dev'] if args.sandbox_dev else []),
         *(['--canvas-320'] if args.canvas_320 else []),
+        *(['--display-scale', str(effective_display_scale)] if effective_display_scale != 1 or args.display_scale is not None else []),
+        *(['--retina-720'] if args.retina_720 else []),
+        *(['--retina-640'] if args.retina_640 else []),
+        *(['--mali-267'] if args.mali_267 else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -459,6 +493,7 @@ def main():
     assert struct.unpack_from('<I', data, 0x2c)[0] == 0x40008000 + len(data)
     assert len(data) < 8*1024*1024
     assert dt_blob.read_bytes() in data
+    assert (b'display-scale'.ljust(32, b'\0') + struct.pack('<II', 4, effective_display_scale)) in dt_blob.read_bytes()
     if emmc_contract:
         assert b' rd=i9100-system i9100emmcdata=1\0' in data and emmc_contract in data
     else:
@@ -524,6 +559,9 @@ def main():
     assert (b'i9100l2cache=1' in data) == args.l2_cache
     assert (b'i9100sandboxdev=1' in data) == args.sandbox_dev
     assert (b'i9100canvas320=1' in data) == args.canvas_320
+    assert (b'i9100uicanvas=720' in data) == args.retina_720
+    assert (b'i9100uicanvas=640' in data) == args.retina_640
+    assert (b'i9100mali267=1' in data) == args.mali_267
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
@@ -660,6 +698,10 @@ def main():
         'l2_cache': args.l2_cache,
         'sandbox_dev': args.sandbox_dev,
         'canvas_320': args.canvas_320,
+        'display_scale': effective_display_scale,
+        'retina_720': args.retina_720,
+        'retina_640': args.retina_640,
+        'mali_267': args.mali_267,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),

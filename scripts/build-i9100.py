@@ -47,6 +47,29 @@ def kernel_identity(kernel):
     return result
 
 
+def resolve_build_switches(args, parser):
+    if args.retina_720 and args.retina_640:
+        parser.error('--retina-720 and --retina-640 are mutually exclusive')
+    if args.retina_720 and args.canvas_320:
+        parser.error('--retina-720 and --canvas-320 are mutually exclusive')
+    if args.retina_640 and args.canvas_320:
+        parser.error('--retina-640 and --canvas-320 are mutually exclusive')
+    if (args.retina_720 or args.retina_640) and args.display_scale == 1:
+        parser.error('--retina-720/--retina-640 conflict with --display-scale 1')
+    effective_display_scale = 2 if (args.retina_720 or args.retina_640) else (
+        args.display_scale if args.display_scale is not None else 1)
+    extra_tokens = [tok for tok in args.extra_cmdline.split() if tok]
+    if args.canvas_320:
+        extra_tokens.append('i9100canvas320=1')
+    if args.retina_720:
+        extra_tokens.append('i9100uicanvas=720')
+    if args.retina_640:
+        extra_tokens.append('i9100uicanvas=640')
+    if args.mali_267:
+        extra_tokens.append('i9100mali267=1')
+    return effective_display_scale, ' '.join(extra_tokens)
+
+
 def main():
     loader = Path(__file__).resolve().parent.parent
     parser = argparse.ArgumentParser(description=__doc__)
@@ -54,8 +77,15 @@ def main():
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--skip-kernel', action='store_true')
     parser.add_argument('--extra-cmdline', default='')
+    parser.add_argument('--display-scale', type=int, choices=(1, 2), default=None,
+                        help='DeviceTree /chosen/display-scale uint32 value (1 or 2; default 1, auto 2 with --retina-720/--retina-640)')
+    parser.add_argument('--canvas-320', action='store_true', help='Append i9100canvas320=1 to boot-args (mutually exclusive with --retina-720/--retina-640)')
+    parser.add_argument('--retina-720', action='store_true', help='Set display-scale=2 and append i9100uicanvas=720 to boot-args')
+    parser.add_argument('--retina-640', action='store_true', help='Set display-scale=2 and append i9100uicanvas=640 to boot-args')
+    parser.add_argument('--mali-267', action='store_true', help='Append i9100mali267=1 to boot-args (default off)')
     parser.add_argument('--archives', action='store_true', help='Also create boot.img and Odin tar archives')
     args = parser.parse_args()
+    effective_display_scale, effective_extra_cmdline = resolve_build_switches(args, parser)
     xnu = args.xnu.resolve()
     if args.jobs < 1 or not (xnu/'osfmk/arm/pmap.c').is_file():
         parser.error('Provide the XNU source directory and a positive job count')
@@ -80,12 +110,13 @@ def main():
         parser.error('Kernel and unstripped symbols have different identities')
     helpers = loader/'scripts/i9100'
     run(sys.executable, helpers/'mkraw.py', kernel, loader/'blob/Image', cwd=loader)
-    run(sys.executable, helpers/'prepare-payloads.py', loader/'blob', cwd=loader)
+    run(sys.executable, helpers/'prepare-payloads.py',
+        '--display-scale', str(effective_display_scale), loader/'blob', cwd=loader)
     run('make', 'ARCH=arm', f'CROSS_COMPILE={prefix}', 'i9100_defconfig', cwd=loader)
     cfg = loader/'.config'
-    if args.extra_cmdline:
+    if effective_extra_cmdline:
         lines = cfg.read_text().splitlines()
-        lines = [line[:-1]+' '+args.extra_cmdline+'"' if line.startswith('CONFIG_XNU_CMDLINE=') else line for line in lines]
+        lines = [line[:-1]+' '+effective_extra_cmdline+'"' if line.startswith('CONFIG_XNU_CMDLINE=') else line for line in lines]
         cfg.write_text('\n'.join(lines)+'\n')
     # start.S includes the blobs with .incbin; force their assembly after generation.
     (loader/'arch/arm/start.S').touch()
@@ -103,7 +134,10 @@ def main():
                 tf.add(out/image, arcname=image)
         names += ['boot.img', 'zImage.tar', 'boot.tar']
     manifest = {'xnu':git_head(xnu), 'uniloader':git_head(loader),
-                'kernel':identity,'extra_cmdline':args.extra_cmdline,'artifacts':{}}
+                'kernel':identity,'extra_cmdline':effective_extra_cmdline,
+                'display_scale':effective_display_scale,'canvas_320':args.canvas_320,
+                'retina_720':args.retina_720,'retina_640':args.retina_640,
+                'mali_267':args.mali_267,'artifacts':{}}
     for name in names:
         data = (out/name).read_bytes()
         manifest['artifacts'][name] = {'size':len(data),'sha256':hashlib.sha256(data).hexdigest()}

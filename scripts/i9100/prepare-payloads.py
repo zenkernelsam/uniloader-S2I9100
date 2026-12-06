@@ -17,14 +17,16 @@ def node(properties, children=()):
         property_bytes(name, value) for name, value in properties) + b''.join(children)
 
 
-def device_tree():
+def device_tree(display_scale=1):
+    if display_scale not in (1, 2):
+        raise ValueError(f'Unsupported display-scale: {display_scale}; expected 1 or 2')
     # iOS 7 MobileGestalt reads /chosen/display-scale as four-byte native
     # uint32 OSData. Missing data becomes scale 0, and GraphicsServices then
-    # divides pixel dimensions by zero. This is integer 1, not float 1.0.
+    # divides pixel dimensions by zero. This is integer 1 or 2, not float.
     # backboardd also reads /chosen/display-rotation (u32 angle); absent read
     # logs as a miss on the live path probe, so publish an explicit zero.
     chosen = node([('name', b'chosen\0'), ('firmware-version', b'uniLoader-i9100\0'),
-                   ('debug-enabled', b'\1'), ('display-scale', struct.pack('<I', 1)),
+                   ('debug-enabled', b'\1'), ('display-scale', struct.pack('<I', display_scale)),
                    ('display-rotation', struct.pack('<I', 0)),
                    ('i9100-prev-boot', bytes(64)),
                    ('i9100-boot-source', bytes(32)),
@@ -55,13 +57,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('blob_directory', type=Path)
     parser.add_argument('--dt-only', action='store_true', help='Preserve the existing ramdisk payload')
+    parser.add_argument('--display-scale', type=int, choices=(1, 2), default=1,
+                        help='DeviceTree /chosen/display-scale uint32 value (1 or 2; default 1)')
     args = parser.parse_args()
     args.blob_directory.mkdir(parents=True, exist_ok=True)
-    tree = device_tree()
+    tree = device_tree(display_scale=args.display_scale)
     (args.blob_directory/'dtb').write_bytes(tree)
     if not args.dt_only:
         (args.blob_directory/'ramdisk').write_bytes(b'')
-    print(f'Generated Apple device tree ({len(tree)} bytes), display-scale uint32=1; '
+    print(f'Generated Apple device tree ({len(tree)} bytes), '
+          f'display-scale uint32={args.display_scale}; '
           + ('existing ramdisk preserved' if args.dt_only else 'empty ramdisk'))
 
 
