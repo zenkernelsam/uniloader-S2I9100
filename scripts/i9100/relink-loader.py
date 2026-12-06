@@ -75,6 +75,7 @@ def main():
     parser.add_argument('--haptic-live', action='store_true')
     parser.add_argument('--sensors-live', action='store_true')
     parser.add_argument('--audio-live', action='store_true')
+    parser.add_argument('--mfc-live', action='store_true')
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     emmc_profile=None
@@ -205,6 +206,12 @@ def main():
         parser.error('--audio-live requires --control')
     if args.audio_live and args.periph_diag_bind:
         parser.error('--audio-live and --periph-diag-bind are mutually exclusive')
+    if args.mfc_live and not args.control:
+        parser.error('--mfc-live requires --control')
+    if args.mfc_live and not args.parent_bootstrap:
+        parser.error('--mfc-live requires --parent-bootstrap')
+    if args.mfc_live and args.periph_diag_bind:
+        parser.error('--mfc-live and --periph-diag-bind are mutually exclusive')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -328,6 +335,8 @@ def main():
                 command.append('-DI9100_SENSORS_LIVE_BUILD=1')
             if args.audio_live:
                 command.append('-DI9100_AUDIO_LIVE_BUILD=1')
+            if args.mfc_live:
+                command.append('-DI9100_MFC_LIVE_BUILD=1')
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:
