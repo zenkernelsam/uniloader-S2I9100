@@ -88,6 +88,7 @@ def main():
     parser.add_argument('--retina-640', action='store_true')
     parser.add_argument('--mali-267', action='store_true')
     parser.add_argument('--mali-gl-shim', action='store_true')
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2), default=0)
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     if args.retina_720 and args.retina_640:
@@ -261,6 +262,8 @@ def main():
         parser.error('--mali-267 requires --control')
     if args.mali_gl_shim and not args.control:
         parser.error('--mali-gl-shim requires --control')
+    if args.smp_stage and not args.control:
+        parser.error('--smp-stage requires --control')
     output = args.output.resolve()
     if not output.is_relative_to(repo / 'out'):
         parser.error('Output must be inside the loader out directory')
@@ -408,6 +411,8 @@ def main():
                 command.append('-DI9100_MALI_267_BUILD=1')
             if args.mali_gl_shim:
                 command.append('-DI9100_MALI_GL_SHIM_BUILD=1')
+            if args.smp_stage:
+                command.append('-DI9100_SMP_STAGE_BUILD=' + str(args.smp_stage))
         if source_name == 'board/samsung/board-i9100.c' and args.standalone_charge:
             command.append('-DI9100_STANDALONE_CHARGE_BUILD=1')
             if args.control:

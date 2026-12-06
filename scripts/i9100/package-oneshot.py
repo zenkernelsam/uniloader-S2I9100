@@ -136,6 +136,8 @@ def main():
                         help='Opt-in Mali-400 267 MHz clock gate kernel boot-arg (i9100mali267=1; default off)')
     parser.add_argument('--mali-gl-shim', action='store_true',
                         help='Opt-in Mali-400 GLES user-space shim Phase G1 kernel boot-arg (mali_gl_shim=1; default off)')
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2), default=0,
+                        help='Opt-in Exynos 4210 dual-core SMP bring-up stage kernel boot-arg (i9100smp=1 or i9100smp=2; default 0/off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -286,6 +288,8 @@ def main():
         parser.error('--mali-267 requires --control')
     if args.mali_gl_shim and not args.control:
         parser.error('--mali-gl-shim requires --control')
+    if args.smp_stage and not args.control:
+        parser.error('--smp-stage requires --control')
     if args.retina_720 and args.retina_640:
         parser.error('--retina-720 and --retina-640 are mutually exclusive')
     if args.retina_720 and args.canvas_320:
@@ -415,6 +419,8 @@ def main():
         raise RuntimeError('Kernel lacks the explicit Mali-400 267 MHz boot-arg capability')
     if args.mali_gl_shim and b'mali_gl_shim\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit Mali GL shim boot-arg capability')
+    if args.smp_stage and b'i9100smp\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit dual-core SMP stage boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -501,6 +507,7 @@ def main():
         *(['--retina-640'] if args.retina_640 else []),
         *(['--mali-267'] if args.mali_267 else []),
         *(['--mali-gl-shim'] if args.mali_gl_shim else []),
+        *(['--smp-stage', str(args.smp_stage)] if args.smp_stage else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -592,6 +599,8 @@ def main():
     assert (b'i9100uicanvas=640' in data) == args.retina_640
     assert (b'i9100mali267=1' in data) == args.mali_267
     assert (b'mali_gl_shim=1' in loader_cmdline.split()) == args.mali_gl_shim
+    for stage in (1, 2):
+        assert (f'i9100smp={stage}'.encode() in loader_cmdline.split()) == (args.smp_stage == stage)
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
@@ -729,6 +738,7 @@ def main():
         'retina_640': args.retina_640,
         'mali_267': args.mali_267,
         'mali_gl_shim': args.mali_gl_shim,
+        'smp_stage': args.smp_stage,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),

@@ -71,6 +71,11 @@ def resolve_build_switches(args, parser):
         extra_tokens.append('mali_gl_shim=1')
     if getattr(args, 'display_zc', False):
         extra_tokens.append('display_zc=1')
+    smp_stage = getattr(args, 'smp_stage', 0) or 0
+    if smp_stage not in (0, 1, 2):
+        parser.error('--smp-stage must be 1 or 2')
+    if smp_stage:
+        extra_tokens.append(f'i9100smp={smp_stage}')
     return effective_display_scale, ' '.join(extra_tokens)
 
 
@@ -89,6 +94,8 @@ def main():
     parser.add_argument('--mali-267', action='store_true', help='Append i9100mali267=1 to boot-args (default off)')
     parser.add_argument('--mali-gl-shim', action='store_true', help='Append mali_gl_shim=1 to boot-args (default off)')
     parser.add_argument('--display-zc', action='store_true', help='Append display_zc=1 to boot-args (default off)')
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2), default=0,
+                        help='Append i9100smp=1 or i9100smp=2 to boot-args (default 0/off)')
     parser.add_argument('--archives', action='store_true', help='Also create boot.img and Odin tar archives')
     args = parser.parse_args()
     effective_display_scale, effective_extra_cmdline = resolve_build_switches(args, parser)
@@ -144,7 +151,7 @@ def main():
                 'display_scale':effective_display_scale,'canvas_320':args.canvas_320,
                 'retina_720':args.retina_720,'retina_640':args.retina_640,
                 'mali_267':args.mali_267,'mali_gl_shim':args.mali_gl_shim,
-                'display_zc':args.display_zc,'artifacts':{}}
+                'display_zc':args.display_zc,'smp_stage':args.smp_stage,'artifacts':{}}
     for name in names:
         data = (out/name).read_bytes()
         manifest['artifacts'][name] = {'size':len(data),'sha256':hashlib.sha256(data).hexdigest()}
