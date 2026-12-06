@@ -117,6 +117,8 @@ def main():
                         help='Opt-in 640x1066 @2x Retina canvas (display-scale=2 + i9100uicanvas=640; mutually exclusive with --canvas-320/--retina-720/--ui-canvas; default off)')
     parser.add_argument('--mali-267', action='store_true',
                         help='Opt-in Mali-400 267 MHz clock gate kernel boot-arg (i9100mali267=1; default off)')
+    parser.add_argument('--mali-gl-shim', action='store_true',
+                        help='Opt-in Mali-400 GLES user-space shim Phase G1 kernel boot-arg (mali_gl_shim=1; default off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -265,6 +267,8 @@ def main():
         parser.error('--retina-640 requires --control')
     if args.mali_267 and not args.control:
         parser.error('--mali-267 requires --control')
+    if args.mali_gl_shim and not args.control:
+        parser.error('--mali-gl-shim requires --control')
     if args.retina_720 and args.retina_640:
         parser.error('--retina-720 and --retina-640 are mutually exclusive')
     if args.retina_720 and args.canvas_320:
@@ -392,6 +396,8 @@ def main():
         raise RuntimeError('Kernel lacks the explicit Retina render canvas capability')
     if args.mali_267 and b'i9100mali267\0' not in raw_data:
         raise RuntimeError('Kernel lacks the explicit Mali-400 267 MHz boot-arg capability')
+    if args.mali_gl_shim and b'mali_gl_shim\0' not in raw_data:
+        raise RuntimeError('Kernel lacks the explicit Mali GL shim boot-arg capability')
     blob = output/'Image.lz4'
     blob.write_bytes(lz4.block.compress(raw_data, store_size=False))
     assert lz4.block.decompress(blob.read_bytes(), uncompressed_size=len(raw_data)) == raw_data
@@ -477,6 +483,7 @@ def main():
         *(['--retina-720'] if args.retina_720 else []),
         *(['--retina-640'] if args.retina_640 else []),
         *(['--mali-267'] if args.mali_267 else []),
+        *(['--mali-gl-shim'] if args.mali_gl_shim else []),
         '--kernel-blob', blob, '--dtb-blob', dt_blob, 'arch/arm/start.S', 'arch/arm/load-kernel.c',
         'arch/arm/lz4dec.c', 'board/samsung/board-i9100.c',
         'drivers/samsung/dwc2cdc4210.c', 'lib/unic/string.c', 'main/main.c'], loader, output/'loader-build.log')
@@ -562,6 +569,7 @@ def main():
     assert (b'i9100uicanvas=720' in data) == args.retina_720
     assert (b'i9100uicanvas=640' in data) == args.retina_640
     assert (b'i9100mali267=1' in data) == args.mali_267
+    assert (b'mali_gl_shim=1' in data) == args.mali_gl_shim
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
         assert (periph_arg in data) == args.periph_diag_bind
@@ -702,6 +710,7 @@ def main():
         'retina_720': args.retina_720,
         'retina_640': args.retina_640,
         'mali_267': args.mali_267,
+        'mali_gl_shim': args.mali_gl_shim,
         'root_status_protocol': b'OK root=NO_ROOT' in raw_data,
         'internal_emmc_root':bool(emmc_contract),
         'internal_emmc_contract':{'profile_path':str(args.emmc_root_profile.resolve().relative_to(loader.parent)),

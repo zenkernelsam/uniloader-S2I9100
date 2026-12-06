@@ -67,6 +67,10 @@ def resolve_build_switches(args, parser):
         extra_tokens.append('i9100uicanvas=640')
     if args.mali_267:
         extra_tokens.append('i9100mali267=1')
+    if getattr(args, 'mali_gl_shim', False):
+        extra_tokens.append('mali_gl_shim=1')
+    if getattr(args, 'display_zc', False):
+        extra_tokens.append('display_zc=1')
     return effective_display_scale, ' '.join(extra_tokens)
 
 
@@ -83,6 +87,8 @@ def main():
     parser.add_argument('--retina-720', action='store_true', help='Set display-scale=2 and append i9100uicanvas=720 to boot-args')
     parser.add_argument('--retina-640', action='store_true', help='Set display-scale=2 and append i9100uicanvas=640 to boot-args')
     parser.add_argument('--mali-267', action='store_true', help='Append i9100mali267=1 to boot-args (default off)')
+    parser.add_argument('--mali-gl-shim', action='store_true', help='Append mali_gl_shim=1 to boot-args (default off)')
+    parser.add_argument('--display-zc', action='store_true', help='Append display_zc=1 to boot-args (default off)')
     parser.add_argument('--archives', action='store_true', help='Also create boot.img and Odin tar archives')
     args = parser.parse_args()
     effective_display_scale, effective_extra_cmdline = resolve_build_switches(args, parser)
@@ -137,7 +143,8 @@ def main():
                 'kernel':identity,'extra_cmdline':effective_extra_cmdline,
                 'display_scale':effective_display_scale,'canvas_320':args.canvas_320,
                 'retina_720':args.retina_720,'retina_640':args.retina_640,
-                'mali_267':args.mali_267,'artifacts':{}}
+                'mali_267':args.mali_267,'mali_gl_shim':args.mali_gl_shim,
+                'display_zc':args.display_zc,'artifacts':{}}
     for name in names:
         data = (out/name).read_bytes()
         manifest['artifacts'][name] = {'size':len(data),'sha256':hashlib.sha256(data).hexdigest()}
