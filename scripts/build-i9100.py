@@ -72,8 +72,8 @@ def resolve_build_switches(args, parser):
     if getattr(args, 'display_zc', False):
         extra_tokens.append('display_zc=1')
     smp_stage = getattr(args, 'smp_stage', 0) or 0
-    if smp_stage not in (0, 1, 2):
-        parser.error('--smp-stage must be 1 or 2')
+    if smp_stage not in (0, 1, 2, 3):
+        parser.error('--smp-stage must be 1, 2, or 3')
     if smp_stage:
         extra_tokens.append(f'i9100smp={smp_stage}')
     return effective_display_scale, ' '.join(extra_tokens)
@@ -94,8 +94,8 @@ def main():
     parser.add_argument('--mali-267', action='store_true', help='Append i9100mali267=1 to boot-args (default off)')
     parser.add_argument('--mali-gl-shim', action='store_true', help='Append mali_gl_shim=1 to boot-args (default off)')
     parser.add_argument('--display-zc', action='store_true', help='Append display_zc=1 to boot-args (default off)')
-    parser.add_argument('--smp-stage', type=int, choices=(1, 2), default=0,
-                        help='Append i9100smp=1 or i9100smp=2 to boot-args (default 0/off)')
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2, 3), default=0,
+                        help='Append i9100smp=1, i9100smp=2, or i9100smp=3 to boot-args (default 0/off)')
     parser.add_argument('--archives', action='store_true', help='Also create boot.img and Odin tar archives')
     args = parser.parse_args()
     effective_display_scale, effective_extra_cmdline = resolve_build_switches(args, parser)
