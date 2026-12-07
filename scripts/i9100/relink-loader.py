@@ -88,7 +88,7 @@ def main():
     parser.add_argument('--retina-640', action='store_true')
     parser.add_argument('--mali-267', action='store_true')
     parser.add_argument('--mali-gl-shim', action='store_true')
-    parser.add_argument('--smp-stage', type=int, choices=(1, 2, 3), default=0)
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2, 3, 4), default=0)
     parser.add_argument('sources', nargs='*')
     args = parser.parse_args()
     if args.retina_720 and args.retina_640:

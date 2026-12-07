@@ -136,8 +136,8 @@ def main():
                         help='Opt-in Mali-400 267 MHz clock gate kernel boot-arg (i9100mali267=1; default off)')
     parser.add_argument('--mali-gl-shim', action='store_true',
                         help='Opt-in Mali-400 GLES user-space shim Phase G1 kernel boot-arg (mali_gl_shim=1; default off)')
-    parser.add_argument('--smp-stage', type=int, choices=(1, 2, 3), default=0,
-                        help='Opt-in Exynos 4210 dual-core SMP bring-up stage kernel boot-arg (i9100smp=1, i9100smp=2, or i9100smp=3; default 0/off)')
+    parser.add_argument('--smp-stage', type=int, choices=(1, 2, 3, 4), default=0,
+                        help='Opt-in Exynos 4210 dual-core SMP bring-up stage kernel boot-arg (i9100smp=1, i9100smp=2, i9100smp=3, or i9100smp=4; default 0/off)')
     parser.add_argument('--control-bootargs-only', action='store_true',
                         help='Diagnostic: control loader bootargs with a baseline kernel; no command capability claim')
     parser.add_argument('--emmc-root-profile',type=Path,help='Reviewed native eMMC boot contract; selects RO SYSTEM and mandatory DATAFS, default disabled')
@@ -599,7 +599,7 @@ def main():
     assert (b'i9100uicanvas=640' in data) == args.retina_640
     assert (b'i9100mali267=1' in data) == args.mali_267
     assert (b'mali_gl_shim=1' in loader_cmdline.split()) == args.mali_gl_shim
-    for stage in (1, 2, 3):
+    for stage in (1, 2, 3, 4):
         assert (f'i9100smp={stage}'.encode() in loader_cmdline.split()) == (args.smp_stage == stage)
     for periph_arg in (b'i9100camera=1', b'i9100bt=1',
                        b'i9100wifi=1'):
