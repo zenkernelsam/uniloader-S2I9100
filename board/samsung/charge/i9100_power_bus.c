@@ -270,12 +270,14 @@ int i9100_power_sub_read(void *cookie,unsigned *connected,unsigned *charging)
 }
 int i9100_power_sub_enable(void *cookie,unsigned enable)
 {
- struct i9100_power_hw *hw=cookie;if(enable>1)return 0;
+ struct i9100_power_hw *hw=cookie;if(enable>2)return 0;
 #ifdef I9100_POWER_DELAY_CHECKED
  if(enable && !power_delay(hw,0))return 0;
 #endif
- /* Samsung board inversion: GPIO high enables default USB rate. Deliberately
-  * do not generate the 300us high-current programming pulse. */
+ /* Samsung board inversion on GPL2[2] (MAX8922 /EN):
+  *   enable==0 -> GPIO LOW  (charger disabled)
+  *   enable==1 -> GPIO HIGH (default 450mA USB rate, no pulse)
+  *   enable==2 -> GPIO HIGH + 300us LOW pulse + HIGH (650mA TA/DCP rate) */
  uint32_t dat=hw->read32(hw->cookie,1,0x104);
  /* Keep a real disable interval before a fresh enable. Otherwise a short
   * off/on retry could be interpreted as a current-programming pulse. */
@@ -290,7 +292,18 @@ int i9100_power_sub_enable(void *cookie,unsigned enable)
   * Preserve the other seven pins, including the adjacent status inputs. */
  uint32_t pull=hw->read32(hw->cookie,1,0x108);
  hw->write32(hw->cookie,1,0x108,pull&~(3U<<4));
- return ((hw->read32(hw->cookie,1,0x104)>>2)&1U)==enable &&
+ if(enable==2U){
+  /* MAX8922 TA high-current mode: hold enabled (GPIO HIGH) 100us, pulse
+   * disabled (GPIO LOW) for 300us (100us < t < 1.4ms), then return HIGH.
+   * On a clock fault mid-pulse, force GPIO LOW before failing. */
+  I9_POWER_WAIT(hw,100,
+   hw->write32(hw->cookie,1,0x104,hw->read32(hw->cookie,1,0x104)&~4U);return 0);
+  hw->write32(hw->cookie,1,0x104,hw->read32(hw->cookie,1,0x104)&~4U);
+  I9_POWER_WAIT(hw,300,return 0);
+  hw->write32(hw->cookie,1,0x104,hw->read32(hw->cookie,1,0x104)|4U);
+ }
+ unsigned expected=enable?1U:0U;
+ return ((hw->read32(hw->cookie,1,0x104)>>2)&1U)==expected &&
         ((hw->read32(hw->cookie,1,0x100)>>8)&15U)==1U &&
         !(hw->read32(hw->cookie,1,0x108)&(3U<<4));
 }

@@ -161,19 +161,21 @@ int i9100_power_poll(struct i9100_power_state *s)
    * twice in this same sample. Later periodic samples may retry safe off. */
   if(s->stop_uncertain && !i9100_power_stop(s)){stop_failed=1;goto failure;}
   if(!muic_attach(s))goto failure;
-  if(s->use_sub){
-   if(!update(s,0x51,0xc0,0) || !s->io.sub_enable(s->io.cookie,1))goto failure;
-  }else{
-   /* Vendor cable-type selection: MUIC STATUS2(0x05) CHGTYP[2:0];
-    * 3/4/5 = TA adapter -> 650mA (code 9); USB/unknown -> 450mA (5). */
-   unsigned chgtyp=0,cur=5;
-   if(s->io.muic_read){
-    uint8_t st2;
-    if(s->io.muic_read(s->io.cookie,0x05,&st2)){
-     chgtyp=st2&7;s->cable_type=chgtyp;
-     if(chgtyp>=3 && chgtyp<=5)cur=9;
-    }
+  /* Vendor cable-type selection: MUIC STATUS2(0x05) CHGTYP[2:0];
+   * 3/4/5 = TA/DCP wall adapter -> 650mA (MAX8922 300us pulse or MAX8997 code 9);
+   * USB (1) / unknown -> strictly 450mA (no pulse / code 5). */
+  unsigned chgtyp=0,is_ta=0;
+  if(s->io.muic_read){
+   uint8_t st2;
+   if(s->io.muic_read(s->io.cookie,0x05,&st2)){
+    chgtyp=st2&7U;s->cable_type=chgtyp;
+    if(chgtyp>=3U && chgtyp<=5U)is_ta=1;
    }
+  }
+  if(s->use_sub){
+   if(!update(s,0x51,0xc0,0) || !s->io.sub_enable(s->io.cookie,is_ta?2U:1U))goto failure;
+  }else{
+   unsigned cur=is_ta?9U:5U;
    if(!update(s,0x53,0x0f,cur) || !update(s,0x51,0xc0,0xc0))goto failure;
   }
   s->enabled=1;if(!s->charge_start)s->charge_start=now;s->charge_refresh=now;s->refresh_elapsed_base=0;

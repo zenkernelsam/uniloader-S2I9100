@@ -1142,6 +1142,15 @@ drain:
  }
 }
 
+unsigned usbcdc4210_charge_usb_active(void)
+{
+ if(!charge_identity || !usb_ok || charge_session.fault)return 0;
+ if(charge_ep0_state!=CE0_WAIT)return 1;
+ if(host_open && (tx_head!=tx_tail || ep1_busy))return 1;
+ if(GINTSTS & (GINTSTS_RXFLVL|GINTSTS_USBRST|GINTSTS_ENUMDONE|GINTSTS_WKUPINT))return 1;
+ return 0;
+}
+
 void usbcdc4210_charge_aux_session(struct i9100_charge_aux_session *out)
 {
  if(!out)return;

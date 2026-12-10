@@ -81,14 +81,14 @@ const char i9100_lpm_clock_source_marker[]="I9CLK1 " I9100_CONTROL_TAG " " I9100
 volatile uint32_t i9100_lpm_clock_fault_diag[16];
 const uint32_t i9100_lpm_clock_policy_version=1;
 const uint32_t i9100_lpm_wake_route_version=2;
-/* An awake IRQ probe cannot prove that this firmware context returns from
- * WFI. Keep production charging supervised by bounded polling until a real
- * wait/return contrast succeeds. The opt-in path below is for host models. */
+/* MCT INTID89 delivery probe (timer_probe=1, acks=1) is verified on GT-I9100
+ * silicon. Enable WFI by default; failed awake probe still falls back awake. */
 #ifndef I9100_LPM_WFI_MODEL
-#define I9100_LPM_WFI_MODEL 0
+#define I9100_LPM_WFI_MODEL 1
 #endif
 const uint32_t i9100_lpm_wait_policy_version=1;
 const uint32_t i9100_lpm_wfi_enabled=I9100_LPM_WFI_MODEL;
+const uint32_t i9100_lpm_fastcharge_version=1;
 static uint32_t lpm_read(unsigned base,unsigned off)
 {return readl((void*)(uintptr_t)(base+off));}
 static void lpm_write(unsigned base,unsigned off,uint32_t value)
@@ -129,6 +129,95 @@ static void lpm_bc_mirror(const volatile uint32_t *bc)
  volatile uint32_t *dst=(volatile uint32_t *)0x7ffe0400U;
  for(unsigned n=0;n<8U;n++)dst[n]=bc[n];
 }
+/* Wave 102A: LPM CPU power-saving helpers (ARM silicon only).
+ * - Enable I-Cache (SCTLR.I) + branch prediction (SCTLR.Z) during LPM; keep
+ *   D-Cache/MMU OFF. Always disable + ICIALLU + BPIALL + DSB + ISB on exit.
+ * - Downclock CPU0 via CLK_DIV_CPU0 CORE_RATIO=/4 (800->200 MHz) without
+ *   touching APLL or BUCK1, and restore exact saved CLK_DIV_CPU0 on exit.
+ * - Power-gate unused Exynos 4210 PMU domains (CAM/TV/MFC/G3D; never LCD0)
+ *   if S-Boot left them ON, and restore originally-ON domains before boot. */
+static unsigned i9100_lpm_power_saved;
+static unsigned i9100_lpm_icache_active;
+static uint32_t i9100_lpm_saved_div_cpu0;
+static unsigned i9100_lpm_div_changed;
+static unsigned i9100_lpm_gated_domains;
+static const unsigned i9100_lpm_unused_domains[4]={0x3c00U,0x3c20U,0x3c40U,0x3c60U};
+static void lpm_icache_enable(void)
+{
+ uint32_t zero=0,sctlr=0;
+ __asm__ volatile(
+  "mcr p15, 0, %0, c7, c5, 0\n\t"
+  "mcr p15, 0, %0, c7, c5, 6\n\t"
+  "dsb sy\n\t"
+  "isb\n\t"
+  "mrc p15, 0, %1, c1, c0, 0\n\t"
+  "orr %1, %1, #(1 << 12)\n\t"
+  "orr %1, %1, #(1 << 11)\n\t"
+  "mcr p15, 0, %1, c1, c0, 0\n\t"
+  "isb\n\t"
+  : "+r"(zero), "=r"(sctlr) :: "memory");
+ i9100_lpm_icache_active=1;
+}
+static void lpm_icache_disable(void)
+{
+ uint32_t zero=0,sctlr=0;
+ __asm__ volatile(
+  "mrc p15, 0, %1, c1, c0, 0\n\t"
+  "bic %1, %1, #(1 << 12)\n\t"
+  "bic %1, %1, #(1 << 11)\n\t"
+  "mcr p15, 0, %1, c1, c0, 0\n\t"
+  "mcr p15, 0, %0, c7, c5, 0\n\t"
+  "mcr p15, 0, %0, c7, c5, 6\n\t"
+  "dsb sy\n\t"
+  "isb\n\t"
+  : "+r"(zero), "=r"(sctlr) :: "memory");
+ i9100_lpm_icache_active=0;
+}
+static void lpm_power_save_enter(void)
+{
+ if(i9100_lpm_power_saved)return;
+ i9100_lpm_saved_div_cpu0=lpm_read(0x10044000U,0x500U);
+ i9100_lpm_div_changed=0;
+ if((i9100_lpm_saved_div_cpu0&7U)<3U){
+  lpm_write(0x10044000U,0x500U,(i9100_lpm_saved_div_cpu0&~7U)|3U);
+  for(unsigned n=0;n<100000U && lpm_read(0x10044000U,0x600U);n++);
+  i9100_lpm_div_changed=1;
+ }
+ i9100_lpm_gated_domains=0;
+ for(unsigned i=0;i<4U;i++){
+  unsigned off=i9100_lpm_unused_domains[i];
+  uint32_t cfg=lpm_read(0x10020000U,off);
+  if((cfg&7U)==7U){
+   lpm_write(0x10020000U,off,cfg&~7U);
+   for(unsigned n=0;n<10000U && (lpm_read(0x10020000U,off+4U)&7U);n++);
+   i9100_lpm_gated_domains|=(1U<<i);
+  }
+ }
+ lpm_icache_enable();
+ i9100_lpm_power_saved=1;
+}
+static void lpm_power_save_exit(unsigned restore_domains)
+{
+ if(i9100_lpm_icache_active)lpm_icache_disable();
+ if(!i9100_lpm_power_saved)return;
+ if(i9100_lpm_div_changed){
+  lpm_write(0x10044000U,0x500U,i9100_lpm_saved_div_cpu0);
+  for(unsigned n=0;n<100000U && lpm_read(0x10044000U,0x600U);n++);
+  i9100_lpm_div_changed=0;
+ }
+ if(restore_domains && i9100_lpm_gated_domains){
+  for(unsigned i=0;i<4U;i++){
+   if(!(i9100_lpm_gated_domains&(1U<<i)))continue;
+   unsigned off=i9100_lpm_unused_domains[i];
+   uint32_t cfg=lpm_read(0x10020000U,off);
+   lpm_write(0x10020000U,off,(cfg&~7U)|7U);
+   for(unsigned n=0;n<10000U && (lpm_read(0x10020000U,off+4U)&7U)!=7U;n++);
+  }
+ }
+ i9100_lpm_gated_domains=0;
+ i9100_lpm_power_saved=0;
+}
+static unsigned i9100_lpm_usb_busy_streak;
 #endif
 static uint32_t lpm_clock_read(void *cookie,unsigned off)
 {(void)cookie;return lpm_read(0x10050000U,off);}
@@ -374,6 +463,27 @@ static void lpm_sleep_tick(void)
 #endif
   return;
  }
+#if defined(__arm__) && defined(CONFIG_EXYNOS_CDCACM4210) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ {
+  /* Keep USB enumeration, I9CHC2 remote commands, and TX bursts responsive
+   * with zero 10ms WFI stalls, while capping consecutive busy skips so a
+   * stalled host can never trap CPU0 out of WFI. */
+  extern unsigned usbcdc4210_charge_usb_active(void);
+  extern void usbcdc_poll(void);
+  if(usbcdc4210_charge_usb_active() && i9100_lpm_usb_busy_streak<5U){
+   i9100_lpm_usb_busy_streak++;
+   uint64_t began=lpm_ticks();
+   for(unsigned n=0;n<64U;n++){
+    usbcdc_poll();
+    if(!usbcdc4210_charge_usb_active())break;
+    uint64_t cur=lpm_ticks();if(cur<began || cur-began>=24000U)break;
+   }
+   lpm_wdt_pet();
+   return;
+  }
+  i9100_lpm_usb_busy_streak=0;
+ }
+#endif
  /* A failed awake probe keeps USB, keys and charging supervision alive.
   * Rewriting the same route is not a new proof and cannot re-enable WFI. */
  if(!i9100_lpm_timer_delivery)goto no_wait;
@@ -427,6 +537,9 @@ static void lpm_sleep_tick(void)
  return;
 no_wait:
  i9100_lpm_timer_ready=0;i9100_lpm_timer_faults++;
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ lpm_wdt_pet();
+#endif
  /* Fail awake: future main-loop iterations still monitor temperature,
   * timeout, cable and USB. Do not reset the cell's charging deadline. */
 }
@@ -513,6 +626,7 @@ static int lpm_download(void)
 {
  if(!lpm_prepare_download())return 0;
 #if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ lpm_power_save_exit(0);
  lpm_wdt_disarm();
 #endif
  lpm_write(0x10020000U,0x808,0x12345678U);lpm_write(0x10020000U,0x80c,0x12345671U);
@@ -689,6 +803,7 @@ void i9100_standalone_charge_gate(void)
  lpm_bc[4]=0;lpm_bc[5]=0;lpm_bc[6]=0;lpm_bc[7]=0;
  lpm_bc_mirror(lpm_bc);
  lpm_wdt_arm();
+ lpm_power_save_enter();
 #endif
  for(;;){
   /* Main loop, USB delay and draw progress share one supervised sample
@@ -855,6 +970,7 @@ void i9100_standalone_charge_gate(void)
      lpm_fimd_trigger();
     }
 #if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+    lpm_power_save_exit(0);
     lpm_wdt_disarm();
 #endif
     LPM_BARRIER();
@@ -985,6 +1101,7 @@ void i9100_standalone_charge_gate(void)
   lpm_sleep_tick();
  }
 #if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ lpm_power_save_exit(1);
  lpm_wdt_disarm();
 #endif
 #ifdef I9100_PANEL_SLEEP_BUILD
@@ -1071,6 +1188,9 @@ void i9100_boot_charge_finish(void *tree,unsigned bytes)
  *(volatile uint32_t*)slot=0;LPM_BARRIER();
  memcpy(slot+4,(const uint8_t*)&record+4,sizeof(record)-4U);LPM_BARRIER();
  *(volatile uint32_t*)slot=record.magic;LPM_BARRIER();
+#if defined(__arm__) && defined(I9100_STANDALONE_CHARGE_BUILD)
+ lpm_icache_disable();
+#endif
 }
 void i9100_boot_charge_failure(unsigned reason)
 {

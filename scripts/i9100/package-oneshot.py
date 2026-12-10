@@ -609,7 +609,7 @@ def main():
     assert 'S2I9100-OS6'.encode('utf-16le') in data
     if args.standalone_charge:
         assert all(name in sym for name in ('i9100_boot_charge_service','i9100_boot_charge_stage','i9100_boot_charge_finish','i9100_boot_charge_failure'))
-        for name,version in (('i9100_lpm_wake_route_version',2),('i9100_charge_usb_poll_version',1),('i9100_lpm_wait_policy_version',1),('i9100_lpm_wfi_enabled',0)):
+        for name,version in (('i9100_lpm_wake_route_version',2),('i9100_charge_usb_poll_version',1),('i9100_lpm_wait_policy_version',1),('i9100_lpm_wfi_enabled',1),('i9100_lpm_fastcharge_version',1)):
             assert name in sym,'Missing charger liveness version in actual image'
             at=sym[name]-0x48000000
             assert struct.unpack_from('<I',data,at)[0]==version,'Charger liveness version differs'
@@ -692,7 +692,7 @@ def main():
         'standalone_charge_shutdown_epoch': args.standalone_charge and b'I9CE1 ' in data and b'_i9100_charge_epoch_live\0' in raw_data,
         'standalone_charge_wake_route_version': 2 if args.standalone_charge else 0,
         'standalone_charge_wait_policy_version': 1 if args.standalone_charge else 0,
-        'standalone_charge_wfi_enabled': False,
+        'standalone_charge_wfi_enabled': bool(args.standalone_charge),
         'standalone_charge_endpoint_poll_version': 1 if args.standalone_charge else 0,
         'standalone_charge_session_version': 1 if args.standalone_charge else 0,
         'standalone_charge_clock_ring_version': 1 if args.standalone_charge and charger_tag else None,
