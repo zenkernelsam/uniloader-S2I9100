@@ -33,7 +33,7 @@ static int delivery(void){
  timer_progress();unsigned priority=(dist[(0x400+88)/4]>>8)&255U;
  return !no_delivery && pending && !active && (dist[0]&1U) && (cpu[0]&1U) &&
   (enabled[2]&(1U<<25)) && ((dist[(0x800+88)/4]>>8)&255U)==1 &&
-  priority<(cpu[1]&255U) && (cpu[2]&7U)==0 && (cpu[5]&255U)==255U;
+  priority<(cpu[1]&255U) && (cpu[2]&7U)<=3U && (cpu[5]&255U)==255U;
 }
 static uint32_t model_read32(void*a){uintptr_t p=(uintptr_t)a;
  if(p>=0x10050000 && p<0x10051000){unsigned o=p-0x10050000;
@@ -120,10 +120,17 @@ int main(void){
   if(fault==0)dist[0]=0;if(fault==1)cpu[0]=0;if(fault==2)enabled[2]=0;
   if(fault==3)dist[0x858/4]=0x200;if(fault==4)dist[0x458/4]=0xf000;
   if(fault==5)dist[0xc14/4]|=2U<<18;if(fault==6)cpu[1]=0x80;
-  if(fault==7)cpu[2]=3;if(fault==8)cpu[5]=0x80;if(fault==9)active=1;
+  if(fault==7)cpu[2]=4;if(fault==8)cpu[5]=0x80;if(fault==9)active=1;
   lpm_sleep_tick();assert(!waits && i9100_lpm_timer_faults==1 && !i9100_lpm_timer_ready);
   assert(active==(fault==9)); /* Unknown firmware state was not cleared. */
  }
+ /* Regression: Exynos 4210 PL390 (GICv1) ICDICFR5 bit 18 (1-N model) is RAO/WI=1
+  * and ICCBPR clamps writes of 0 to hardware minimum (2 or 3). Both must allow WFI. */
+ reset();assert(lpm_timer_init());
+ dist[0xc14/4]|=1U<<18;cpu[2]=3;
+ lpm_sleep_tick();assert(waits==1 && acks==2 && !i9100_lpm_timer_faults);
+ cpu[2]=2;
+ lpm_sleep_tick();assert(waits==2 && acks==3 && !i9100_lpm_timer_faults);
  reset();assert(lpm_timer_init());mct[0x208/4]=0;
  lpm_sleep_tick();assert(!waits && i9100_lpm_timer_faults==1);
  reset();assert(lpm_timer_init());

@@ -515,9 +515,9 @@ static void lpm_sleep_tick(void)
     !(lpm_read(0x10490000U,0x108)&(1U<<25)) ||
     ((lpm_read(0x10490000U,0x858)>>8)&255U)!=1U ||
     ((lpm_read(0x10490000U,0x458)>>8)&255U)!=0x80U ||
-    (lpm_read(0x10490000U,0xc14)&(3U<<18)) ||
+    (lpm_read(0x10490000U,0xc14)&(2U<<18)) ||
     (lpm_read(0x10480000U,4)&255U)!=0xf0U ||
-    (lpm_read(0x10480000U,8)&7U) ||
+    (lpm_read(0x10480000U,8)&7U)>3U ||
     (lpm_read(0x10480000U,0x14)&255U)!=255U ||
     (lpm_read(0x10490000U,0x308)&(1U<<25)) ||
     lpm_read(0x10050000U,0x208)!=240000U)goto no_wait;
